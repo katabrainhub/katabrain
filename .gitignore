@@ -1,0 +1,11 @@
+# Local configuration and secrets never enter the repository.
+.env
+.env.*
+!.env.example
+config/*.json
+!config/*.example.json
+secrets/
+
+node_modules/
+.DS_Store
+*.log

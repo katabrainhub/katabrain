@@ -1,0 +1,5 @@
+# DL3008: apt packages are deliberately unpinned. Debian drops old versions from
+# its mirrors, so pinning them breaks the build outright when the mirror
+# rotates; the base images are pinned by digest instead.
+ignored:
+  - DL3008

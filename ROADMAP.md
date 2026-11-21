@@ -1,0 +1,127 @@
+# Roadmap
+
+KataBrain packages a deployment that has run for months on one person's Mac
+mini into something others can run: a [Gbrain](https://github.com/garrytan/gbrain)
+knowledge brain on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphaclaw)
+/ OpenClaw agent you talk to over Telegram, and terminal clients (Claude Code,
+Codex, Copilot CLI) that read and write the same brain.
+
+## Who it is for
+
+- Moderate technical skills: comfortable with a terminal and Docker, not an
+  infrastructure engineer.
+- Wants the services running quickly, with little friction.
+- Uses AlphaClaw and/or Claude Code, Codex or Copilot with Gbrain.
+- Talks to the agent over Telegram.
+- Wants data on their own machine, secured without much effort.
+- Wants to grant another terminal access in one command.
+- May already run AlphaClaw or OpenClaw and only want to add Gbrain.
+
+## Principles
+
+- **One command per task.** Every step the README asks for is a `./kb`
+  command, and every command ends by printing the next step.
+- **Local by default.** Nothing listens beyond localhost. Remote access is an
+  add-on you opt into.
+- **One credential per client.** Each terminal and agent gets its own OAuth
+  client, revocable on its own.
+- **One file of pins.** `versions.env` holds every upstream version and digest.
+  The brain and its clients move together.
+- **Automate what was learned by hand.** Every manual step in the original
+  runbook becomes code with a check.
+- **Honest about privacy.** Your data stays on your disk; text still goes to
+  OpenAI (embeddings) and Anthropic (models).
+- **The agent never holds database access.** It is a thin client of the brain,
+  like the terminals.
+
+## Layout (target)
+
+```
+kb                      the CLI (bash)
+compose.yaml            postgres + gbrain always; profiles: agent, tunnel
+versions.env            every upstream pin
+images/gbrain/          the brain: Dockerfile, entrypoint, supervisor, selfcheck
+images/agent/           AlphaClaw + Gbrain thin client, selfcheck, workspace files
+images/client/          pinned Bun + thin client, a layer others COPY --from
+clients/katabrain-memory/   the terminal skill: SKILL.md, launcher, probes
+clients/targets/        where each terminal loads skills from
+integrations/openclaw/  add Gbrain to an existing AlphaClaw / OpenClaw
+addons/                 cloudflare-tunnel; later tailscale, google-workspace
+lib/                    bash modules used by kb
+docs/                   getting-started, how-to, reference, explanation, adr
+tests/                  bats and shell tests
+```
+
+## User journeys (target)
+
+New install, brain and Telegram agent:
+
+```sh
+./kb setup          # checks Docker, picks a data dir, stores keys in the OS keychain
+./kb up             # pulls images, migrates, activates managed persistence, selfchecks
+                    # then AlphaClaw's web wizard: model and Telegram bot
+./kb agent finish   # thin client, workspace files, exec allowlist, agent selfcheck
+./kb client add claude-code
+```
+
+Another terminal: `./kb client add codex` registers its own OAuth client,
+stores the secret in the OS keychain, installs the skill, and runs a capture and
+recall round trip. `kb client list` and `kb client revoke <name>` manage them.
+
+Existing AlphaClaw or OpenClaw: `./kb setup --brain-only`, `./kb up`,
+`./kb client add openclaw --name my-agent`, then one line in your image,
+`COPY --from=ghcr.io/katabrainhub/katabrain-client:<release> /opt/katabrain /opt/katabrain`,
+plus the skill, an allowlist entry and an AGENTS block; `verify.sh` proves it.
+
+## Milestones
+
+Each milestone is done when a fresh macOS user account (and, from milestone 3,
+a Linux VM) reaches a first capture by following only the README, in under 20
+minutes.
+
+1. **Skeleton.** License, CI (lint, secret scan), `versions.env`, both images
+   ported with their probes passing.
+2. **Brain-only quickstart and the Claude Code client.** `kb setup --brain-only`,
+   `kb up`, `kb client add claude-code`, `kb status`, `kb open brain`. Secrets
+   live in the OS keychain and reach containers as Compose secrets; each key is
+   validated when entered; `kb secrets list` and `kb secrets rotate`.
+3. **More terminals.** Codex and Copilot targets, a Linux secret store,
+   `kb client list` and `kb client revoke`.
+4. **Agent.** Full `kb setup`, `kb agent finish`, the Telegram guide, and a
+   morning summary and alerts in Telegram, sent by a host job through the bot.
+   Investigate running AlphaClaw as non-root: as root every executable is
+   writable by the agent, so OpenClaw never offers "allow always" for it.
+5. **Client layer and integration.** The client image on GHCR and the
+   existing-OpenClaw guide.
+6. **Operations.** Backup and restore (with `kb restore --test`), `kb update`
+   with automatic rollback, *routine* and *attention* release labels, nightly
+   routine updates on request, drift detection, `kb doctor --fix`, the
+   Cloudflare Tunnel add-on.
+7. **Dogfood.** The original Mac mini deployment moves onto this repository.
+
+After v1: `kb up --demo` with a sample brain; an Obsidian view of a separate,
+read-only clone of the knowledge repo; the Google Workspace (gog) add-on.
+
+## Rules carried over from production
+
+- No self-update for Gbrain or AlphaClaw. Gbrain migrations are one-way and its
+  clients must match the server; an in-place AlphaClaw update drifts from the
+  image. Releases of this repository are the update path.
+- Prefer official OpenClaw plugins over CLIs the agent installs itself, and
+  install each at the gateway's OpenClaw version (`OPENCLAW_VERSION`): every
+  plugin release requires an OpenClaw at least as new as itself.
+- Gbrain's `/admin` dashboard is local only. A tunnel forwards a whole hostname,
+  so the tunnel add-on must keep `/admin*` behind Cloudflare Access or block it.
+
+## Open questions
+
+- **Agent to brain without a tunnel.** Gbrain's OAuth issuer must be HTTPS or
+  `localhost` (an MCP SDK rule), so the agent cannot use `http://gbrain:3131`
+  as its issuer. Candidates: a loopback forwarder inside the agent container so
+  `http://localhost:3131` reaches the brain for every client; Tailscale Serve
+  (`gbrain mcp expose`). Sharing the brain's network namespace is ruled out: it
+  would put the database within the agent's reach. Decide in milestone 2.
+- Where Codex and Copilot CLI load skills from (milestone 3).
+- Whether Gbrain can run with a knowledge repository that never leaves the
+  machine (no GitHub).
+- Whether CI can exercise a capture without a paid embedding key.
