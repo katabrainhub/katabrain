@@ -3,3 +3,6 @@
 # rotates; the base images are pinned by digest instead.
 ignored:
   - DL3008
+
+# Fail on warnings and errors; info-level notes are advisory.
+failure-threshold: warning
