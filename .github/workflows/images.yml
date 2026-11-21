@@ -67,3 +67,23 @@ jobs:
 
       - name: Thin-client suite and KataBrain probes on the pristine pinned tree
         run: tests/client/probes.sh
+
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Selfcheck and entrypoint tests
+        run: |
+          tests/agent/selfcheck-invariants.sh
+          tests/agent/selfcheck-exec-posture.sh
+          tests/agent/entrypoint.sh
+
+      # The build itself runs Gbrain's thin-client suite and the KataBrain
+      # probes, and asserts the installed AlphaClaw and OpenClaw versions.
+      - name: Build with the pins from versions.env
+        run: scripts/build-image.sh agent katabrain/agent:ci
+
+      - name: Image checks
+        run: tests/agent/image.sh katabrain/agent:ci
