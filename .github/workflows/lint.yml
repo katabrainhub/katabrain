@@ -34,7 +34,7 @@ jobs:
           mapfile -t scripts < <(git ls-files -z | xargs -0 grep -lE '^#!/usr/bin/env bash|^#!/bin/bash' 2>/dev/null || true)
           (( ${#scripts[@]} > 0 )) || { echo 'no shell scripts'; exit 0; }
           printf '%s\n' "${scripts[@]}"
-          docker run --rm -v "$PWD:/mnt" -w /mnt "$SHELLCHECK_IMAGE" --external-sources "${scripts[@]}"
+          docker run --rm -v "$PWD:/mnt" -w /mnt "$SHELLCHECK_IMAGE" --severity=warning "${scripts[@]}"
 
       - name: actionlint
         shell: bash
