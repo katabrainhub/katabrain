@@ -55,6 +55,11 @@ if [[ "$EUID" -eq 0 ]]; then
   exec gosu bun "$0" "$@"
 fi
 
+# doctor needs the database URL; a `docker compose exec` starts without it.
+# shellcheck source=secrets.sh
+source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
+katabrain_load_secrets || exit 64
+
 CHECK_IDS=(); CHECK_PATHS=(); CHECK_BRANCHES=()
 if [[ -f "$SOURCES_FILE" ]] && jq -e . "$SOURCES_FILE" >/dev/null 2>&1; then
   while IFS=$'\t' read -r c_id c_path c_branch; do

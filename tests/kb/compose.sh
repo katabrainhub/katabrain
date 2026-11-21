@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# compose.yaml, rendered by the real Compose with placeholder values: the
+# promises its comments make. Needs docker compose and jq; no daemon work.
+
+set -Eeuo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+ok() { printf 'ok   %s\n' "$*"; }
+die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+render() {
+  (
+    set -a
+    # shellcheck source=../../versions.env
+    source "$root/versions.env"
+    set +a
+    export COMPOSE_PROJECT_NAME=kbconfigcheck KATABRAIN_PORT=3999 KATABRAIN_CONFIG_DIR="/tmp/kb config"
+    local v
+    for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT; do
+      export "KATABRAIN_SECRET_$v=placeholder-$v"
+    done
+    docker compose -f "$root/compose.yaml" config --format json "$@"
+  )
+}
+
+if (cd "$root" && env -u GBRAIN_VERSION docker compose -f compose.yaml config >/dev/null 2>&1); then
+  die "compose.yaml must refuse to render without the pins (plain docker compose, not ./kb)"
+fi
+ok "plain docker compose, without kb, is refused"
+
+config="$(render)"
+q() { jq -r "$1" <<<"$config"; }
+
+[[ "$(q '.services.gbrain.ports | map(.host_ip) | unique | join(",")')" == 127.0.0.1 ]] ||
+  die "the brain must publish on 127.0.0.1 only"
+[[ "$(q '.services.postgres.ports // [] | length')" == 0 ]] || die "Postgres must not publish a port"
+ok "only the brain listens, on loopback"
+
+[[ "$(q '.services.postgres.networks | keys | join(",")')" == db ]] || die "Postgres must be on the db network only"
+[[ "$(q '.networks.db.internal')" == true ]] || die "the db network must be internal"
+ok "Postgres is reachable from the brain alone and has no internet route"
+
+[[ "$(q '.services.gbrain.secrets | map(.target) | sort | join(",")')" == \
+   ANTHROPIC_API_KEY,DATABASE_URL,GBRAIN_ADMIN_BOOTSTRAP_TOKEN,GBRAIN_GITHUB_PAT,OPENAI_API_KEY ]] ||
+  die "the brain's secrets changed: $(q '.services.gbrain.secrets | map(.target) | join(",")')"
+if q '.services[].environment // {} | to_entries[] | .value' | grep -q placeholder-; then
+  die "a secret leaked into a service's environment"
+fi
+ok "secrets arrive as files, under the names Gbrain reads, never as environment"
+
+[[ "$(q '[.services[].labels["io.katabrain.kb"], .volumes[].labels["io.katabrain.kb"]] | unique | join(",")')" == 1 ]] ||
+  die "every service and volume must carry io.katabrain.kb"
+ok "every container and volume is labeled as kb's"
+
+[[ "$(q '.services.gbrain.environment.GBRAIN_PUBLIC_URL')" == http://localhost:3999 &&
+   "$(q '.services.gbrain.environment.PORT')" == 3999 ]] ||
+  die "the brain must listen on the port its public URL names, inside and out"
+[[ "$(q '.services.gbrain.pull_policy')" == build ]] || die "the brain image must never be pulled"
+ok "the brain's issuer URL works inside and outside its container"
+
+echo "all compose checks passed"

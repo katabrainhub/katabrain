@@ -20,6 +20,12 @@ readonly GBRAIN_CLI="/opt/gbrain/src/cli.ts"
 # pointed at.
 readonly SOURCES_FILE="${GBRAIN_SOURCES_FILE:-/etc/katabrain/sources.json}"
 
+# Credentials arrive as Compose secrets (files in /run/secrets) or, for anyone
+# running the image by hand, as plain environment variables.
+# shellcheck source=secrets.sh
+source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
+katabrain_load_secrets || exit 64
+
 log() {
   printf '[gbrain-entrypoint] %s\n' "$*"
 }
@@ -354,6 +360,26 @@ clone_source_checkout() {
   recovery_clone_directory=""
 }
 
+# Every new brain seeds a `default` source with no local path, and no Gbrain
+# command attaches a path to an existing source. On that first boot only (the
+# seeded row, path still NULL), the path and name come from the sources file;
+# the clone below then fills the empty volume.
+attach_seeded_source() {
+  local s_id="$1" s_path="$2" s_name="$3" attached
+  attached="$(
+    cd /opt/gbrain &&
+      KATABRAIN_SOURCE_ID="$s_id" KATABRAIN_SOURCE_PATH="$s_path" KATABRAIN_SOURCE_NAME="$s_name" bun -e '
+import postgres from "postgres";
+const { GBRAIN_DATABASE_URL: url, KATABRAIN_SOURCE_ID: id, KATABRAIN_SOURCE_PATH: path, KATABRAIN_SOURCE_NAME: name } = process.env;
+const sql = postgres(url, { max: 1 });
+const rows = await sql`UPDATE sources SET local_path = ${path}, name = ${name}
+  WHERE id = ${id} AND local_path IS NULL RETURNING id`;
+await sql.end();
+console.log(rows.length);'
+  )" || fail "source $s_id: could not attach $s_path to the seeded source"
+  [[ "$attached" == "1" ]] || fail "source $s_id: expected to attach exactly one seeded source, attached ${attached:-none}"
+}
+
 for (( i = 0; i < SOURCE_COUNT; i++ )); do
   s_id="${SOURCE_IDS[$i]}"
   s_name="${SOURCE_NAMES[$i]}"
@@ -369,6 +395,11 @@ for (( i = 0; i < SOURCE_COUNT; i++ )); do
   if jq -e --arg id "$s_id" 'any(.sources[]; .id == $id)' <<<"$sources_json" >/dev/null; then
     registered_path="$(jq -r --arg id "$s_id" \
       '.sources[] | select(.id == $id) | .local_path' <<<"$sources_json")"
+    if [[ "$registered_path" == "null" && "$s_id" == "default" ]]; then
+      log "source $s_id: attaching $s_path to the source every new brain seeds"
+      attach_seeded_source "$s_id" "$s_path" "$s_name"
+      registered_path="$s_path"
+    fi
     [[ "$registered_path" == "$s_path" ]] || \
       fail "source $s_id is registered at an unexpected local path: $registered_path"
 

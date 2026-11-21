@@ -92,6 +92,40 @@ expect_refusal "refuses a second, direct database URL" "unset GBRAIN_DIRECT_DATA
 expect_refusal "refuses a short admin token" "at least 32 characters" \
   "${sources[@]}" "${good_env[@]}" --env GBRAIN_ADMIN_BOOTSTRAP_TOKEN=short
 
+# --- Compose secrets ----------------------------------------------------------------
+#
+# Compose delivers credentials as files in /run/secrets. The same fail-closed
+# checks must see them, and so must commands started with `docker exec`.
+
+secrets_dir="$(mktemp -d)"
+trap 'rm -rf "$secrets_dir"' EXIT
+printf 'postgresql://test:test@postgres:5432/gbrain' > "$secrets_dir/DATABASE_URL"
+printf 'test-openai' > "$secrets_dir/OPENAI_API_KEY"
+printf 'test-anthropic' > "$secrets_dir/ANTHROPIC_API_KEY"
+printf 'abcdefghijklmnopqrstuvwxyz012345' > "$secrets_dir/GBRAIN_ADMIN_BOOTSTRAP_TOKEN"
+printf 'test-github' > "$secrets_dir/GBRAIN_GITHUB_PAT"
+chmod 0644 "$secrets_dir"/*
+expect_refusal "reads its credentials from Compose secrets" "append ?sslmode=disable" \
+  "${sources[@]}" -v "$secrets_dir:/run/secrets:ro"
+
+out="$(docker run --rm --user bun -v "$secrets_dir:/run/secrets:ro" --entrypoint bash "$image" -c '
+  source /usr/local/lib/katabrain/secrets.sh && katabrain_load_secrets &&
+  printf "%s|%s" "$OPENAI_API_KEY" "$GBRAIN_DATABASE_URL"')"
+[[ "$out" == "test-openai|postgresql://test:test@postgres:5432/gbrain" ]] ||
+  die "the secrets loader in the image produced: $out"
+for f in /usr/local/bin/gbrain /usr/local/bin/gbrain-selfcheck /usr/local/bin/gbrain-activate-persistence; do
+  docker run --rm --entrypoint grep "$image" -q katabrain_load_secrets "$f" || die "$f does not load the secrets"
+done
+ok "the entrypoint, the CLI wrapper, the selfcheck and activation all load Compose secrets"
+
+expect_refusal "activation refuses to run as root" "run as the bun user" \
+  --entrypoint gbrain-activate-persistence
+
+if docker run --rm --entrypoint test "$image" -e /opt/gbrain/test/katabrain-thin-client-probe.test.ts; then
+  die "the KataBrain probe was left in the image's Gbrain tree"
+fi
+ok "the build ran the thin-client probes and left the Gbrain tree pristine"
+
 # --- No credentials in the image -------------------------------------------------
 
 if docker history --no-trunc "$image" | grep -E 'sk-[A-Za-z0-9]|postgres(ql)?://|github_pat_|ghp_[A-Za-z0-9]'; then

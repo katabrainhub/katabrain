@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
 #
 # The KataBrain brain: Gbrain's HTTP MCP server plus autopilot, at the pins in
-# versions.env. Build with scripts/build-image.sh gbrain, which passes them;
-# every ARG below is required and has no default, so a second copy of a pin
-# cannot exist here.
+# versions.env. Build with scripts/build-image.sh gbrain or ./kb up, which pass
+# them and the `probe` build context; every ARG below is required and has no
+# default, so a second copy of a pin cannot exist here.
 
 ARG BUN_VERSION
 ARG BUN_DIGEST
@@ -60,15 +60,33 @@ RUN test -n "${GBRAIN_VERSION}" && test -n "${GBRAIN_COMMIT}" \
 WORKDIR /opt/gbrain
 RUN bun install --frozen-lockfile
 
+# Terminals use this image as their thin client (kb client add), so the build
+# runs Gbrain's thin-client suite and the KataBrain probes, exactly as the agent
+# image does. The probe is bind-mounted from the `probe` build context
+# (clients/katabrain-memory/tests) and removed in the same step, so the tree
+# stays pristine.
+RUN --mount=type=bind,from=probe,target=/probe \
+    cp /probe/thin-client-probe.test.ts test/katabrain-thin-client-probe.test.ts \
+    && { bun test --timeout 15000 \
+           test/cli-dispatch-thin-client.test.ts \
+           test/katabrain-thin-client-probe.test.ts; \
+         status=$?; } \
+    && rm -f test/katabrain-thin-client-probe.test.ts \
+    && exit "$status"
+
+COPY secrets.sh /usr/local/lib/katabrain/secrets.sh
 COPY entrypoint.sh /usr/local/bin/gbrain-entrypoint
 COPY supervisor.sh /usr/local/bin/gbrain-supervisor
 COPY gbrain-wrapper.sh /usr/local/bin/gbrain
 COPY selfcheck.sh /usr/local/bin/gbrain-selfcheck
-RUN chmod 0755 \
+COPY activate-persistence.sh /usr/local/bin/gbrain-activate-persistence
+RUN chmod 0644 /usr/local/lib/katabrain/secrets.sh \
+    && chmod 0755 \
       /usr/local/bin/gbrain \
       /usr/local/bin/gbrain-entrypoint \
       /usr/local/bin/gbrain-supervisor \
       /usr/local/bin/gbrain-selfcheck \
+      /usr/local/bin/gbrain-activate-persistence \
     && gbrain --version
 
 EXPOSE 3131

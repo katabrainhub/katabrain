@@ -1,0 +1,105 @@
+# shellcheck shell=bash
+#
+# Docker and Compose: finding them, running Compose with this instance's pins,
+# settings and (only when a container is created) secrets, and refusing to
+# touch a Compose project this repository did not create.
+
+# Docker Desktop does not always put its CLI on PATH. Its directory also holds
+# the credential helper that pulls need, so it goes on PATH as a whole.
+kb_find_docker() {
+  local candidate
+  for candidate in "${KATABRAIN_DOCKER_BIN:-}" "$(command -v docker 2>/dev/null || true)" \
+      /usr/local/bin/docker /opt/homebrew/bin/docker \
+      /Applications/Docker.app/Contents/Resources/bin/docker; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      KB_DOCKER="$candidate"
+      PATH="$(dirname "$candidate"):$PATH"
+      export PATH
+      return 0
+    fi
+  done
+  return 1
+}
+
+kb_require_docker() {
+  kb_find_docker || die "Docker is not installed. Install Docker Desktop (https://www.docker.com/products/docker-desktop/), start it, and rerun."
+  "$KB_DOCKER" info >/dev/null 2>&1 || die "Docker is installed but not running. Start Docker Desktop and rerun."
+  local version
+  version="$("$KB_DOCKER" compose version --short 2>/dev/null || true)"
+  version="${version#v}"
+  [[ -n "$version" ]] || die "Docker Compose is missing; update Docker Desktop."
+  # Secrets read from the environment arrived in Compose 2.23.1; 2.24 is the
+  # first release where they are reliable.
+  local major="${version%%.*}" minor="${version#*.}"
+  minor="${minor%%.*}"
+  if (( major < 2 || (major == 2 && minor < 24) )); then
+    die "Docker Compose $version is too old (2.24 or later is needed); update Docker Desktop."
+  fi
+}
+
+# The variables compose.yaml interpolates. Exported in a subshell only.
+kb_compose_env() {
+  export COMPOSE_PROJECT_NAME="$KB_INSTANCE"
+  export KATABRAIN_CONFIG_DIR="$KB_CONFIG_DIR"
+  local key
+  for key in "${KB_PIN_KEYS[@]}" "${KB_SETTING_KEYS[@]}"; do
+    export "${key?}"
+  done
+}
+
+# kb_compose <args>: no secrets. Enough for ps, logs, exec, stop and down.
+kb_compose() {
+  (
+    kb_compose_env
+    exec "$KB_DOCKER" compose --project-directory "$KB_ROOT" -f "$KB_ROOT/compose.yaml" "$@"
+  )
+}
+
+# kb_compose_secrets <args>: for up, run and start, which create or start
+# containers and so need every secret. The values exist only in this subshell
+# and the Compose process it becomes.
+kb_compose_secrets() {
+  (
+    kb_require_secret_store
+    kb_export_compose_secrets
+    kb_compose_env
+    exec "$KB_DOCKER" compose --project-directory "$KB_ROOT" -f "$KB_ROOT/compose.yaml" "$@"
+  )
+}
+
+# Every container and volume this repository creates carries io.katabrain.kb.
+# A project of the same name without it is someone else's deployment (an older
+# KataBrain, say): Compose would adopt its volumes, so refuse instead.
+kb_guard_foreign_project() {
+  local foreign
+  foreign="$(
+    {
+      "$KB_DOCKER" ps -a --filter "label=com.docker.compose.project=$KB_INSTANCE" \
+        --format '{{.Names}} {{.Label "io.katabrain.kb"}}'
+      "$KB_DOCKER" volume ls --filter "label=com.docker.compose.project=$KB_INSTANCE" \
+        --format '{{.Name}} {{.Label "io.katabrain.kb"}}'
+    } | awk '$2 != "1" { print $1 }'
+  )"
+  if [[ -n "$foreign" ]]; then
+    die "$(printf 'another deployment already uses the name "%s":\n%s\nRun this one beside it with a different name, e.g. KATABRAIN_INSTANCE=kb2 ./kb setup --brain-only' \
+      "$KB_INSTANCE" "$(printf '%s\n' "$foreign" | sed 's/^/  /')")"
+  fi
+}
+
+kb_brain_container() {
+  printf '%s-gbrain-1' "$KB_INSTANCE"
+}
+
+kb_brain_running() {
+  [[ "$("$KB_DOCKER" inspect -f '{{.State.Running}}' "$(kb_brain_container)" 2>/dev/null)" == true ]]
+}
+
+kb_brain_health() {
+  "$KB_DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+    "$(kb_brain_container)" 2>/dev/null || printf 'missing'
+}
+
+# kb_brain <gbrain args>: runs the Gbrain CLI inside the brain as the bun user.
+kb_brain() {
+  kb_compose exec -T -u bun gbrain gbrain "$@"
+}

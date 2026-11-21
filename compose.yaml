@@ -1,0 +1,152 @@
+# KataBrain services. Run them through ./kb, not `docker compose` directly:
+# kb supplies the pins from versions.env, your settings, and the secrets from
+# the OS keychain, and Compose refuses to start without them.
+#
+#   ./kb up        build if needed, start, activate persistence, selfcheck
+#   ./kb status    what is running and how the brain is doing
+#   ./kb compose logs -f gbrain
+#
+# Secrets reach the containers as Compose secrets: each value is copied into
+# its container as a file under /run/secrets, so it is never written to a file
+# on the host and never shows in `docker inspect`. The brain image turns the
+# files into the environment variables Gbrain reads.
+#
+# Data lives in named volumes inside Docker's own disk; `./kb down` keeps them.
+# Backups arrive in milestone 6.
+#
+# Every container and volume carries the io.katabrain.kb label: kb refuses to
+# reuse a project of the same name that lacks it, since Compose would quietly
+# adopt that deployment's volumes.
+
+name: katabrain
+
+services:
+  postgres:
+    # An index digest, so it resolves on arm64 and amd64 alike. The image ships
+    # vector, pg_trgm and pgcrypto, the extensions Gbrain's schema creates.
+    image: ${PGVECTOR_IMAGE:?run through ./kb}
+    labels: {io.katabrain.kb: "1"}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gbrain
+      POSTGRES_DB: gbrain
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      # The image reads the file after dropping to the postgres user (999).
+      - source: postgres_password
+        target: postgres_password
+        uid: "999"
+        mode: 0400
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # Only the brain shares this network: no agent or client holds a route to
+    # the database, and Postgres needs no route to the internet.
+    networks:
+      - db
+    # Docker's 64 MB default /dev/shm is too small once Postgres runs parallel
+    # workers.
+    shm_size: 256m
+    stop_grace_period: 30s
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gbrain", "-d", "gbrain"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  gbrain:
+    image: katabrain-local/gbrain:${GBRAIN_VERSION:?run through ./kb}
+    build:
+      context: images/gbrain
+      additional_contexts:
+        probe: clients/katabrain-memory/tests
+      args:
+        BUN_VERSION: ${BUN_VERSION:?}
+        BUN_DIGEST: ${BUN_DIGEST:?}
+        GBRAIN_VERSION: ${GBRAIN_VERSION:?}
+        GBRAIN_COMMIT: ${GBRAIN_COMMIT:?}
+    # Built from this repository until releases publish images; never pulled,
+    # so no registry image can stand in for it.
+    pull_policy: build
+    labels: {io.katabrain.kb: "1"}
+    restart: unless-stopped
+    environment:
+      # The brain listens on the same port inside and outside the container.
+      # Its OAuth issuer must be http://localhost (or https), and a terminal's
+      # thin client shares this container's network to reach it, so the URL
+      # has to work in both places.
+      PORT: ${KATABRAIN_PORT:?}
+      GBRAIN_PUBLIC_URL: http://localhost:${KATABRAIN_PORT:?}
+      TZ: ${KATABRAIN_TZ:-UTC}
+      GBRAIN_GIT_AUTHOR_NAME: ${KATABRAIN_GIT_AUTHOR_NAME:-KataBrain}
+      GBRAIN_GIT_AUTHOR_EMAIL: ${KATABRAIN_GIT_AUTHOR_EMAIL:-katabrain@localhost}
+    secrets:
+      # Targets are the variable names Gbrain reads; readable by the bun user
+      # (1000), which every Gbrain process runs as.
+      - {source: database_url, target: DATABASE_URL, uid: "1000", mode: 0400}
+      - {source: openai_api_key, target: OPENAI_API_KEY, uid: "1000", mode: 0400}
+      - {source: anthropic_api_key, target: ANTHROPIC_API_KEY, uid: "1000", mode: 0400}
+      - {source: admin_token, target: GBRAIN_ADMIN_BOOTSTRAP_TOKEN, uid: "1000", mode: 0400}
+      - {source: github_pat, target: GBRAIN_GITHUB_PAT, uid: "1000", mode: 0400}
+    depends_on:
+      # The entrypoint initializes or migrates the schema before serving and
+      # fails closed if the database is unreachable.
+      postgres:
+        condition: service_healthy
+    networks:
+      - default
+      - db
+    volumes:
+      # The entrypoint asserts /data is a mount point.
+      - gbrain-data:/data
+      # The allowlist of repositories this brain may clone and push to,
+      # written by ./kb setup.
+      - type: bind
+        source: ${KATABRAIN_CONFIG_DIR:?}/sources.json
+        target: /etc/katabrain/sources.json
+        read_only: true
+    ports:
+      # Loopback only. Remote access is an add-on you opt into.
+      - "127.0.0.1:${KATABRAIN_PORT:?}:${KATABRAIN_PORT:?}"
+    # The supervisor gives autopilot ~20s to finish a cycle before SIGKILL;
+    # Docker's default of 10s would kill a cycle mid-write.
+    stop_grace_period: 30s
+    # A ceiling, not a reservation; steady use stays well under 1 GB.
+    mem_limit: 1536m
+    healthcheck:
+      # The image ships no curl; bun is already its runtime.
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:' + process.env.PORT + '/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      # The first boot clones every knowledge repository before it serves.
+      start_period: 300s
+      start_interval: 5s
+      retries: 3
+
+networks:
+  default:
+  db:
+    internal: true
+
+volumes:
+  postgres-data:
+    labels: {io.katabrain.kb: "1"}
+  gbrain-data:
+    labels: {io.katabrain.kb: "1"}
+
+# Values come from the environment of the `docker compose` process, which ./kb
+# fills from the OS keychain for that one command.
+secrets:
+  postgres_password:
+    environment: KATABRAIN_SECRET_POSTGRES_PASSWORD
+  database_url:
+    environment: KATABRAIN_SECRET_DATABASE_URL
+  openai_api_key:
+    environment: KATABRAIN_SECRET_OPENAI_API_KEY
+  anthropic_api_key:
+    environment: KATABRAIN_SECRET_ANTHROPIC_API_KEY
+  admin_token:
+    environment: KATABRAIN_SECRET_ADMIN_TOKEN
+  github_pat:
+    environment: KATABRAIN_SECRET_GITHUB_PAT
