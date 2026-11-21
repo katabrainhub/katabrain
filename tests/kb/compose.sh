@@ -57,7 +57,7 @@ ok "every container and volume is labeled as kb's"
 [[ "$(q '.services.gbrain.environment.GBRAIN_PUBLIC_URL')" == http://localhost:3999 &&
    "$(q '.services.gbrain.environment.PORT')" == 3999 ]] ||
   die "the brain must listen on the port its public URL names, inside and out"
-[[ "$(q '.services.gbrain.pull_policy')" == build ]] || die "the brain image must never be pulled"
+[[ "$(q '.services.gbrain.pull_policy')" == never ]] || die "the brain image must never be pulled"
 ok "the brain's issuer URL works inside and outside its container"
 
 echo "all compose checks passed"

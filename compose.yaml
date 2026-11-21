@@ -66,9 +66,9 @@ services:
         BUN_DIGEST: ${BUN_DIGEST:?}
         GBRAIN_VERSION: ${GBRAIN_VERSION:?}
         GBRAIN_COMMIT: ${GBRAIN_COMMIT:?}
-    # Built from this repository until releases publish images; never pulled,
-    # so no registry image can stand in for it.
-    pull_policy: build
+    # Built from this repository (./kb up builds it) until releases publish
+    # images; never pulled, so no registry image can stand in for it.
+    pull_policy: never
     labels: {io.katabrain.kb: "1"}
     restart: unless-stopped
     environment:

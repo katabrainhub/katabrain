@@ -17,7 +17,8 @@ kb_cmd_up() {
   step "Building and starting the brain (the first run builds the image: a few minutes)"
   # The first boot clones the knowledge repository before it serves, inside
   # the healthcheck's start period.
-  if ! kb_compose_secrets up --detach --build --wait --wait-timeout 900 postgres gbrain; then
+  kb_compose build gbrain || die "the brain image did not build; see the lines above"
+  if ! kb_compose_secrets up --detach --wait --wait-timeout 900 postgres gbrain; then
     warn "the brain did not become healthy; its last log lines:"
     kb_compose logs --tail 40 gbrain >&2 || true
     die "see the lines above; ./kb compose logs gbrain shows everything"
@@ -122,9 +123,9 @@ kb_cmd_status() {
     esac
     gbrain sources status --json 2>/dev/null | jq -r "
       .sources[]? |
-      \"  source \(.id // .source_id): \(.page_count // .pages // \"?\") pages, \" +
-      \"last sync \(.last_sync_at // .last_synced_at // \"never\"), \" +
-      \"embeddings \(.embedding_coverage // .embedded_pct // \"?\")\"" 2>/dev/null || true
+      \"  source \(.source_id): \(.total_pages) pages, \(.embed_coverage_pct)% embedded, \" +
+      \"last sync \(.last_sync_at // \"not yet\" | sub(\"\\\\.[0-9]+Z$\"; \"Z\")), \" +
+      \"\(.failed_jobs_24h) failed jobs in 24h\"" 2>/dev/null || true
   ' || warn "could not read the brain's state"
 
   step "Clients"
