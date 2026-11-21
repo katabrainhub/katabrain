@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "default_source": "default",
+  "sources": [
+    {
+      "id": "default",
+      "name": "Main Brain",
+      "repository": "https://github.com/your-user/your-knowledge.git",
+      "branch": "main",
+      "path": "/data/brain-knowledge",
+      "credential_env": "GBRAIN_GITHUB_PAT",
+      "federated": true
+    }
+  ]
+}

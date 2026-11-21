@@ -1,0 +1,47 @@
+name: Images
+
+on:
+  pull_request:
+    paths:
+      - images/**
+      - clients/**
+      - config/**
+      - tests/**
+      - scripts/build-image.sh
+      - versions.env
+      - .github/workflows/images.yml
+  push:
+    branches:
+      - main
+    paths:
+      - images/**
+      - clients/**
+      - config/**
+      - tests/**
+      - scripts/build-image.sh
+      - versions.env
+      - .github/workflows/images.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gbrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Static checks
+        run: tests/gbrain/static.sh
+
+      - name: Build with the pins from versions.env
+        run: scripts/build-image.sh gbrain katabrain/gbrain:ci
+
+      - name: Image checks
+        run: tests/gbrain/image.sh katabrain/gbrain:ci
