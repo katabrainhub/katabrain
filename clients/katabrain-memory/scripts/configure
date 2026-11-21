@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+#
+# Configures one terminal's Gbrain thin client:
+#
+#   1. checks the pinned Gbrain CLI is installed, pristine and at the expected
+#      version, and runs Gbrain's thin-client suite plus the KataBrain probes
+#      from inside its tree;
+#   2. stores the client ID and brain URL in the client's private profile;
+#   3. prompts for the client secret (hidden) and stores it in the Keychain;
+#   4. initializes the thin-client profile.
+#
+# Usage: configure <client-id> [brain-url]
+#
+#   client-id   from `gbrain auth register-client <name> --grant-types client_credentials`
+#   brain-url   default http://localhost:3131. Gbrain's OAuth issuer must be
+#               https:// or http://localhost / http://127.0.0.1.
+#
+# Environment: KATABRAIN_CLIENT_NAME (default claude-code), KATABRAIN_GBRAIN_BIN,
+# KATABRAIN_BUN_BIN, KATABRAIN_CLIENT_HOME; see scripts/gbrain.
+
+set -Eeuo pipefail
+
+readonly EXPECTED_VERSION="gbrain 0.60.753.0"
+readonly KEYCHAIN_SERVICE="com.katabrain.gbrain-client-secret"
+# Marker of the thin-client patches retired with Gbrain 0.60. A marker means a
+# stale patched install; the client must be pristine.
+readonly RETIRED_PATCH_MARKER="KATABRAIN_PATCH"
+
+readonly CLIENT_NAME="${KATABRAIN_CLIENT_NAME:-claude-code}"
+readonly GBRAIN_BIN="${KATABRAIN_GBRAIN_BIN:-$HOME/.bun/bin/gbrain}"
+readonly PROFILE_HOME="${KATABRAIN_CLIENT_HOME:-$HOME/Library/Application Support/KataBrain/clients/$CLIENT_NAME}"
+readonly CLIENT_ID_FILE="$PROFILE_HOME/client-id"
+readonly BRAIN_URL_FILE="$PROFILE_HOME/brain-url"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly LAUNCHER="$script_dir/gbrain"
+readonly PROBE_FILE="$script_dir/../tests/thin-client-probe.test.ts"
+
+fail() {
+  printf 'katabrain-configure: %s\n' "$*" >&2
+  exit 1
+}
+
+client_id="${1:-}"
+brain_url="${2:-http://localhost:3131}"
+brain_url="${brain_url%/}"
+bun_bin="${KATABRAIN_BUN_BIN:-}"
+
+[[ "$(uname -s)" == Darwin ]] || fail "this client supports macOS only for now (Linux is on the roadmap)"
+[[ "$CLIENT_NAME" =~ ^[a-z][a-z0-9-]{0,63}$ ]] || fail "invalid client name: $CLIENT_NAME"
+[[ -n "$client_id" ]] || fail "usage: configure <client-id> [brain-url]"
+[[ "$client_id" =~ ^gbrain_cl_[0-9a-f]+$ ]] || fail "invalid OAuth client ID"
+[[ "$brain_url" =~ ^(https://[^/]+|http://(localhost|127\.0\.0\.1)(:[0-9]+)?)$ ]] ||
+  fail "brain URL must be https://<host> or http://localhost[:port] (Gbrain's OAuth issuer rule)"
+[[ -x "$GBRAIN_BIN" ]] || fail "pinned client is missing or not executable: $GBRAIN_BIN"
+if [[ -z "$bun_bin" ]]; then
+  bun_bin="$(command -v bun || true)"
+fi
+[[ -n "$bun_bin" && -x "$bun_bin" ]] ||
+  fail "Bun runtime is missing; install it or set KATABRAIN_BUN_BIN"
+[[ "$("$GBRAIN_BIN" --version 2>/dev/null)" == "$EXPECTED_VERSION" ]] ||
+  fail "the local Gbrain client is not the pinned $EXPECTED_VERSION"
+
+gbrain_cli="$(/bin/realpath "$GBRAIN_BIN")"
+gbrain_root="$(cd "$(dirname "$gbrain_cli")/.." && pwd)"
+[[ -f "$gbrain_root/src/cli.ts" ]] || fail "cannot locate the pinned Gbrain source root"
+[[ -f "$gbrain_root/test/cli-dispatch-thin-client.test.ts" ]] ||
+  fail "cannot locate the pinned Gbrain thin-client regression suite"
+[[ -f "$PROBE_FILE" ]] || fail "KataBrain thin-client probe is missing: $PROBE_FILE"
+
+if /usr/bin/grep -RFq "$RETIRED_PATCH_MARKER" "$gbrain_root/src" "$gbrain_root/test"; then
+  fail "the installed client carries a retired KataBrain patch; reinstall pristine Gbrain, then rerun configure"
+fi
+
+# The probe imports the tree's own test helper, so it runs from inside the
+# Gbrain tree: copied in for the run, removed afterwards.
+readonly PROBE_TARGET="$gbrain_root/test/katabrain-thin-client-probe.test.ts"
+trap '/bin/rm -f "$PROBE_TARGET"' EXIT
+/bin/cp "$PROBE_FILE" "$PROBE_TARGET"
+(
+  cd "$gbrain_root"
+  "$bun_bin" test --timeout 15000 \
+    test/cli-dispatch-thin-client.test.ts \
+    test/katabrain-thin-client-probe.test.ts
+) || fail "thin-client regression tests failed"
+/bin/rm -f "$PROBE_TARGET"
+
+umask 077
+mkdir -p "$PROFILE_HOME"
+printf '%s\n' "$client_id" > "$CLIENT_ID_FILE"
+printf '%s\n' "$brain_url" > "$BRAIN_URL_FILE"
+
+printf '%s\n' \
+  "Enter the client secret for $CLIENT_NAME when prompted." \
+  "Input is hidden; the secret is stored in the macOS Keychain, not on disk."
+
+/usr/bin/security add-generic-password \
+  -U \
+  -a "$CLIENT_NAME" \
+  -s "$KEYCHAIN_SERVICE" \
+  -l "KataBrain $CLIENT_NAME OAuth client secret" \
+  -j "Gbrain client_credentials secret; client ID $client_id" \
+  -w
+
+"$LAUNCHER" init --mcp-only --non-interactive --force --json

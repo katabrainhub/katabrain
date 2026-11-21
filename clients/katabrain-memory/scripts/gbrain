@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# Launcher for one terminal's Gbrain thin client. It supplies that terminal's
+# isolated profile, brain URL and OAuth client credential (from the macOS
+# Keychain), then execs the pinned Gbrain CLI. The secret never touches disk or
+# the repository.
+#
+# Environment (all optional):
+#   KATABRAIN_CLIENT_NAME   client name, also the Keychain account (default: claude-code)
+#   KATABRAIN_GBRAIN_BIN    pinned Gbrain CLI (default: ~/.bun/bin/gbrain)
+#   KATABRAIN_CLIENT_HOME   profile directory (default: ~/Library/Application Support/KataBrain/clients/<name>)
+
+set -Eeuo pipefail
+
+readonly EXPECTED_VERSION="gbrain 0.60.753.0"
+readonly KEYCHAIN_SERVICE="com.katabrain.gbrain-client-secret"
+
+readonly CLIENT_NAME="${KATABRAIN_CLIENT_NAME:-claude-code}"
+readonly GBRAIN_BIN="${KATABRAIN_GBRAIN_BIN:-$HOME/.bun/bin/gbrain}"
+readonly PROFILE_HOME="${KATABRAIN_CLIENT_HOME:-$HOME/Library/Application Support/KataBrain/clients/$CLIENT_NAME}"
+readonly CLIENT_ID_FILE="$PROFILE_HOME/client-id"
+readonly BRAIN_URL_FILE="$PROFILE_HOME/brain-url"
+
+fail() {
+  printf 'katabrain-gbrain: %s\n' "$*" >&2
+  exit 1
+}
+
+[[ "$(uname -s)" == Darwin ]] || fail "this client supports macOS only for now (Linux is on the roadmap)"
+[[ "$CLIENT_NAME" =~ ^[a-z][a-z0-9-]{0,63}$ ]] || fail "invalid client name: $CLIENT_NAME"
+[[ -x "$GBRAIN_BIN" ]] || fail "pinned client is missing or not executable: $GBRAIN_BIN"
+
+installed_version="$("$GBRAIN_BIN" --version 2>/dev/null)"
+[[ "$installed_version" == "$EXPECTED_VERSION" ]] ||
+  fail "expected $EXPECTED_VERSION, found ${installed_version:-unknown}; do not auto-upgrade"
+
+[[ -f "$CLIENT_ID_FILE" && -f "$BRAIN_URL_FILE" ]] ||
+  fail "client $CLIENT_NAME is not configured; run this skill's scripts/configure first"
+client_id="$(<"$CLIENT_ID_FILE")"
+[[ "$client_id" =~ ^gbrain_cl_[0-9a-f]+$ ]] || fail "stored client ID has an invalid shape"
+brain_url="$(<"$BRAIN_URL_FILE")"
+[[ "$brain_url" =~ ^(https://[^/]+|http://(localhost|127\.0\.0\.1)(:[0-9]+)?)$ ]] ||
+  fail "stored brain URL has an invalid shape"
+
+client_secret="$(
+  /usr/bin/security find-generic-password \
+    -a "$CLIENT_NAME" \
+    -s "$KEYCHAIN_SERVICE" \
+    -w 2>/dev/null
+)" || fail "Keychain credential is unavailable; approve the Keychain prompt, or rerun scripts/configure if the item is missing"
+[[ -n "$client_secret" ]] || fail "Keychain credential is empty"
+
+umask 077
+mkdir -p "$PROFILE_HOME"
+
+export GBRAIN_HOME="$PROFILE_HOME"
+export GBRAIN_REMOTE_ISSUER_URL="$brain_url/"
+export GBRAIN_REMOTE_MCP_URL="$brain_url/mcp"
+export GBRAIN_REMOTE_CLIENT_ID="$client_id"
+export GBRAIN_REMOTE_CLIENT_SECRET="$client_secret"
+
+unset client_id client_secret
+exec "$GBRAIN_BIN" "$@"
