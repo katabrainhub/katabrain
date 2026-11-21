@@ -104,6 +104,9 @@ printf 'test-openai' > "$secrets_dir/OPENAI_API_KEY"
 printf 'test-anthropic' > "$secrets_dir/ANTHROPIC_API_KEY"
 printf 'abcdefghijklmnopqrstuvwxyz012345' > "$secrets_dir/GBRAIN_ADMIN_BOOTSTRAP_TOKEN"
 printf 'test-github' > "$secrets_dir/GBRAIN_GITHUB_PAT"
+# Compose makes each file readable by the bun user; mktemp's 0700 would not be
+# on Linux, where the directory's owner is the runner, not bun.
+chmod 0755 "$secrets_dir"
 chmod 0644 "$secrets_dir"/*
 expect_refusal "reads its credentials from Compose secrets" "append ?sslmode=disable" \
   "${sources[@]}" -v "$secrets_dir:/run/secrets:ro"
