@@ -39,7 +39,8 @@ in_image 'test -x /usr/local/bin/katabrain-agent-finish && test -x /usr/local/bi
   die "finish, pair, the secrets loader or the brain relay is missing"
 sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 for f in hooks/katabrain/MEMORY-CONTRACT.md skills/capture/SKILL.md skills/query/SKILL.md; do
-  [[ "$(in_image "sha256sum /opt/katabrain/workspace/$f" | cut -d' ' -f1)" == "$(sha < "$root/images/agent/workspace/$f")" ]] ||
+  [[ "$(in_image "sha256sum /opt/katabrain/workspace/$f" | cut -d' ' -f1)" == \
+     "$(sed 's#{{GBRAIN}}#/opt/gbrain/bin/gbrain#g' "$root/images/shared/openclaw-workspace/$f" | sha)" ]] ||
     die "the image's workspace/$f differs from the repository's"
 done
 ok "finish, pair, the brain relay and the reviewed workspace files are installed"

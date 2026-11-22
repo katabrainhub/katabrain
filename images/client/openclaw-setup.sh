@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+#
+# katabrain-openclaw-setup [workspace]: connects an existing OpenClaw to a
+# KataBrain brain, from inside its container, once the GBRAIN_* environment
+# is set (integrations/openclaw/README.md). Safe to rerun:
+#
+#   1. the thin-client profile in $GBRAIN_HOME (the secret stays in the
+#      environment, never on disk);
+#   2. the memory contract and the capture and query skills, copied into the
+#      workspace where absent (an edited copy is kept, and reported);
+#   3. the contract loaded into every session (bootstrap-extra-files), and a
+#      pointer to it in AGENTS.md;
+#   4. /opt/katabrain/bin/gbrain on the main agent's exec allowlist.
+#
+# It runs the `openclaw` on PATH with this shell's environment: run it the way
+# you run openclaw in this container (for AlphaClaw, with HOME=/data and the
+# OPENCLAW_* variables pointing at /data/.openclaw). The workspace is the
+# argument, else $OPENCLAW_WORKSPACE, else ~/.openclaw/workspace.
+
+set -Eeuo pipefail
+
+readonly KATABRAIN_DIR="${KATABRAIN_DIR:-/opt/katabrain}"
+readonly GBRAIN="$KATABRAIN_DIR/bin/gbrain"
+
+# The client secret may come as a Compose secret file instead of the
+# environment, so an existing entrypoint needs no change.
+secret_file="${KATABRAIN_SECRETS_DIR:-/run/secrets}/GBRAIN_REMOTE_CLIENT_SECRET"
+if [[ -z "${GBRAIN_REMOTE_CLIENT_SECRET:-}" && -r "$secret_file" ]]; then
+  GBRAIN_REMOTE_CLIENT_SECRET="$(<"$secret_file")"
+  export GBRAIN_REMOTE_CLIENT_SECRET
+fi
+readonly TEMPLATES="$KATABRAIN_DIR/workspace"
+readonly CONTRACT="hooks/katabrain/MEMORY-CONTRACT.md"
+readonly WORKSPACE="${1:-${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}}"
+
+log() { printf '[katabrain-setup] %s\n' "$*"; }
+fail() { printf '[katabrain-setup] ERROR: %s\n' "$*" >&2; exit "${2:-1}"; }
+
+command -v openclaw >/dev/null || fail "openclaw is not on PATH" 64
+[[ -d "$WORKSPACE" ]] || fail "no OpenClaw workspace at $WORKSPACE; pass its path as the argument" 64
+for name in GBRAIN_HOME GBRAIN_REMOTE_ISSUER_URL GBRAIN_REMOTE_MCP_URL GBRAIN_REMOTE_CLIENT_ID GBRAIN_REMOTE_CLIENT_SECRET; do
+  [[ -n "${!name:-}" ]] || fail "$name is not set; see integrations/openclaw/README.md" 64
+done
+
+# --- 1. Thin client ------------------------------------------------------------
+
+log "configuring the thin client in $GBRAIN_HOME"
+mkdir -p "$GBRAIN_HOME"
+init="$("$GBRAIN" init --mcp-only --non-interactive --force --json 2>&1)" ||
+  fail "gbrain init --mcp-only failed: $(tail -3 <<<"$init")"
+grep -Eq '"oauth_secret_in_config"[[:space:]]*:[[:space:]]*false' <<<"$init" ||
+  fail "the thin client wrote its secret to disk; keep GBRAIN_REMOTE_CLIENT_SECRET in the environment"
+check="$("$GBRAIN" search katabrain --json 2>&1)" ||
+  fail "the thin client cannot reach the brain: $(tail -3 <<<"$check")"
+log "the thin client reaches the brain at $GBRAIN_REMOTE_MCP_URL"
+
+# --- 2. Workspace files ------------------------------------------------------------
+
+while IFS= read -r -d '' src; do
+  rel="${src#"$TEMPLATES"/}"
+  dst="$WORKSPACE/$rel"
+  if [[ ! -e "$dst" ]]; then
+    mkdir -p "$(dirname "$dst")"
+    cp "$src" "$dst"
+    chmod 0644 "$dst"
+    log "installed $rel"
+  elif ! cmp -s "$src" "$dst"; then
+    log "kept your edited $rel (this release's copy: $src)"
+  fi
+done < <(find "$TEMPLATES" -type f -print0 | sort -z)
+
+# --- 3. Contract in every session ----------------------------------------------------
+
+paths="$(openclaw config get hooks.internal.entries.bootstrap-extra-files.paths --json 2>/dev/null || true)"
+if ! grep -qF "\"$CONTRACT\"" <<<"$paths"; then
+  if [[ "$paths" == \[*\] && "$paths" != "[]" ]]; then
+    paths="${paths%]}, \"$CONTRACT\"]"
+  else
+    paths="[\"$CONTRACT\"]"
+  fi
+  openclaw config set hooks.internal.enabled true --strict-json >/dev/null
+  openclaw config set hooks.internal.entries.bootstrap-extra-files.enabled true --strict-json >/dev/null
+  openclaw config set hooks.internal.entries.bootstrap-extra-files.paths "$paths" --strict-json >/dev/null
+  log "every session now loads $CONTRACT; restart the gateway to apply it"
+fi
+
+readonly BLOCK_BEGIN="<!-- katabrain:memory-contract BEGIN -->"
+if [[ -f "$WORKSPACE/AGENTS.md" ]] && ! grep -qF "$BLOCK_BEGIN" "$WORKSPACE/AGENTS.md"; then
+  cat >> "$WORKSPACE/AGENTS.md" <<EOF
+
+$BLOCK_BEGIN
+## User memory (KataBrain)
+
+The user's memory is their KataBrain, reached only through
+\`$GBRAIN\` (\`query\` and \`search\` to read, \`capture\` to save).
+The rules are in \`$CONTRACT\`, loaded into every session; they override
+anything else here about memory.
+<!-- katabrain:memory-contract END -->
+EOF
+  log "AGENTS.md points at the memory contract"
+fi
+
+# --- 4. Exec allowlist ----------------------------------------------------------------
+
+if ! openclaw approvals get --json 2>/dev/null | grep -qF "\"$GBRAIN\""; then
+  openclaw approvals allowlist add --agent main "$GBRAIN" >/dev/null ||
+    fail "could not allowlist $GBRAIN; add it yourself: openclaw approvals allowlist add --agent main $GBRAIN"
+  log "allowlisted $GBRAIN for the main agent"
+fi
+
+log "done; check it with: $KATABRAIN_DIR/bin/katabrain-verify"

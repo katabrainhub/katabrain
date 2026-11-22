@@ -8,6 +8,7 @@ on:
       - config/**
       - tests/**
       - scripts/build-image.sh
+      - integrations/**
       - versions.env
       - .github/workflows/images.yml
   push:
@@ -19,6 +20,7 @@ on:
       - config/**
       - tests/**
       - scripts/build-image.sh
+      - integrations/**
       - versions.env
       - .github/workflows/images.yml
   workflow_dispatch:
@@ -47,6 +49,19 @@ jobs:
 
       - name: Image checks
         run: tests/gbrain/image.sh katabrain/gbrain:ci
+
+  # The layer existing OpenClaw images COPY --from, tested the way they use it.
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build with the pins from versions.env
+        run: scripts/build-image.sh client katabrain/client:ci
+
+      - name: Layer checks
+        run: tests/client/image.sh katabrain/client:ci
 
   agent:
     runs-on: ubuntu-latest

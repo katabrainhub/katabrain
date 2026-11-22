@@ -2,12 +2,12 @@
 #
 # Builds one of the KataBrain images with the pins from versions.env.
 #
-# Usage: scripts/build-image.sh <gbrain|agent> [tag] [extra docker build args...]
+# Usage: scripts/build-image.sh <gbrain|agent|client> [tag] [extra docker build args...]
 
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-image="${1:?usage: scripts/build-image.sh <gbrain|agent> [tag]}"
+image="${1:?usage: scripts/build-image.sh <gbrain|agent|client> [tag]}"
 shift
 tag="${1:-katabrain/$image:dev}"
 (( $# == 0 )) || shift
@@ -31,8 +31,14 @@ case "$image" in
     args+=(--build-context "probe=$root/clients/katabrain-memory/tests")
     args+=(--build-context "shared=$root/images/shared")
     ;;
+  client)
+    args+=(--build-arg "BUN_VERSION=$BUN_VERSION" --build-arg "BUN_DIGEST=$BUN_DIGEST")
+    args+=(--build-arg "GBRAIN_VERSION=$GBRAIN_VERSION" --build-arg "GBRAIN_COMMIT=$GBRAIN_COMMIT")
+    args+=(--build-context "probe=$root/clients/katabrain-memory/tests")
+    args+=(--build-context "shared=$root/images/shared")
+    ;;
   *)
-    echo "unknown image: $image (expected gbrain or agent)" >&2
+    echo "unknown image: $image (expected gbrain, agent or client)" >&2
     exit 64
     ;;
 esac

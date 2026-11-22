@@ -71,8 +71,10 @@ manage them.
 
 Existing AlphaClaw or OpenClaw: `./kb setup --brain-only`, `./kb up`,
 `./kb client add openclaw --name my-agent`, then one line in your image,
-`COPY --from=ghcr.io/katabrainhub/katabrain-client:<release> /opt/katabrain /opt/katabrain`,
-plus the skill, an allowlist entry and an AGENTS block; `verify.sh` proves it.
+`COPY --from=ghcr.io/katabrainhub/katabrain-client:<gbrain version> /opt/katabrain /opt/katabrain`,
+the brain's network and environment, and inside the container
+`katabrain-openclaw-setup` (skills, contract, allowlist entry, AGENTS block)
+and `katabrain-verify` (integrations/openclaw/README.md).
 
 ## Milestones
 
@@ -107,12 +109,21 @@ minutes.
    investigation is [ADR 0001](docs/adr/0001-agent-privileges.md): feasible
    with a root entrypoint that drops to an `agent` user, not adopted yet.
 5. **Client layer and integration.** The client image on GHCR and the
-   existing-OpenClaw guide.
+   existing-OpenClaw guide. `images/client` builds a `FROM scratch` layer,
+   `/opt/katabrain`: the thin client compiled to one binary (no Gbrain tree),
+   a wrapper that starts the brain relay on first use, `katabrain-openclaw-setup`,
+   `katabrain-verify`, and the OpenClaw workspace files.
+   `kb client add openclaw` registers the client and prints what the container
+   needs; `integrations/openclaw` is the guide. The release workflow publishes
+   the layer on a `v*` tag, each architecture built natively.
 6. **Operations.** Backup and restore (with `kb restore --test`), `kb update`
    with automatic rollback, *routine* and *attention* release labels, nightly
    routine updates on request, drift detection, `kb doctor --fix`, the
    Cloudflare Tunnel add-on.
 7. **Dogfood.** The original Mac mini deployment moves onto this repository.
+
+The agent image still compiles its own copy of the thin client; building it
+from the client layer instead is a cleanup for milestone 6.
 
 After v1: `kb up --demo` with a sample brain; an Obsidian view of a separate,
 read-only clone of the knowledge repo; the Google Workspace (gog) add-on.

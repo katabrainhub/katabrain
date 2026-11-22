@@ -26,7 +26,9 @@ git clone https://github.com/katabrainhub/katabrain.git && cd katabrain
 
 Then ask your terminal to remember something. For the Telegram agent, run
 `./kb setup` without `--brain-only`, then `./kb up` and `./kb agent pair`:
-[docs/telegram-agent.md](docs/telegram-agent.md). `./kb status` shows what is
+[docs/telegram-agent.md](docs/telegram-agent.md). Already running OpenClaw or
+AlphaClaw? Add the brain to it with one `COPY --from` line:
+[integrations/openclaw](integrations/openclaw/README.md). `./kb status` shows what is
 running, `./kb open brain` opens the brain's dashboard, and `./kb help` lists
 the rest. Every command ends by printing the next step.
 
@@ -59,6 +61,9 @@ the rest. Every command ends by printing the next step.
 | `versions.env` | Every upstream version and digest |
 | `images/gbrain/` | The brain image |
 | `images/agent/` | The agent image |
+| `images/client/` | The client layer existing OpenClaw images `COPY --from` |
+| `images/shared/` | What the images share: the secrets loader, the brain relay, the OpenClaw workspace files |
+| `integrations/openclaw/` | Adding the brain to an existing OpenClaw or AlphaClaw |
 | `clients/katabrain-memory/` | The terminal skill, its launcher and thin-client probes |
 | `docs/` | Getting started, and how things work |
 | `ROADMAP.md` | Plan, milestones and open questions |

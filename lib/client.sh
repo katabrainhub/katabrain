@@ -9,7 +9,7 @@
 # besides Docker.
 
 KB_CLIENTS_DIR="$KB_CONFIG_DIR/clients"
-readonly KB_CLIENT_TARGETS="claude-code codex copilot"
+readonly KB_CLIENT_TARGETS="claude-code codex copilot openclaw"
 
 kb_client_names() {
   local dir
@@ -27,7 +27,8 @@ kb_cmd_client() {
     add) kb_client_add "$@" ;;
     list) kb_client_list "$@" ;;
     revoke) kb_client_revoke "$@" ;;
-    *) die "usage: ./kb client add <claude-code|codex|copilot> [--name NAME] [--force] | list | revoke <name>" ;;
+    secret) kb_client_secret "$@" ;;
+    *) die "usage: ./kb client add <claude-code|codex|copilot|openclaw> [--name NAME] [--force] | list | revoke <name> | secret <name>" ;;
   esac
 }
 
@@ -49,6 +50,7 @@ kb_client_title() {
     claude-code) printf 'Claude Code' ;;
     codex) printf 'Codex' ;;
     copilot) printf 'GitHub Copilot CLI' ;;
+    openclaw) printf 'OpenClaw, in its own container' ;;
   esac
 }
 
@@ -73,6 +75,10 @@ kb_client_add() {
       *) die "unknown option: $1" ;;
     esac
   done
+  if [[ "$target" == openclaw ]]; then
+    kb_client_add_openclaw "${name:-openclaw}"
+    return
+  fi
   local skills_root
   skills_root="$(kb_client_skills_dir "$target")" ||
     die "unknown terminal '$target'; choose one of: $KB_CLIENT_TARGETS"
@@ -141,6 +147,65 @@ kb_client_add() {
   next "open $(kb_client_title "$target") and ask it to remember something, e.g. \"remember that my KataBrain is set up\"."
 }
 
+# An OpenClaw (or AlphaClaw) running in its own container: its own client, and
+# what to give the container. The client layer (integrations/openclaw) does
+# the rest inside it.
+kb_client_add_openclaw() {
+  local name="$1"
+  [[ "$name" =~ ^[a-z][a-z0-9-]{0,63}$ ]] || die "client names are lowercase letters, digits and hyphens"
+  [[ "$name" != "$KB_AGENT_CLIENT_NAME" ]] || die "$name is the agent's client name; choose another with --name"
+  kb_brain_prepare
+  kb_require_secret_store
+  kb_brain_running || die "the brain is not running; run: ./kb up"
+  local client_dir="$KB_CLIENTS_DIR/$name"
+  [[ ! -e "$client_dir/client.env" ]] ||
+    die "a client named $name already exists; choose another with --name, or ./kb client revoke $name first"
+
+  step "Registering $name with the brain"
+  kb_register_client "$name" "$KB_CLIENT_KEYCHAIN_SERVICE" "$name" "KataBrain ($KB_INSTANCE) client $name"
+  local client_id="$KB_REGISTERED_ID"
+  mkdir -p "$client_dir"
+  chmod 0700 "$client_dir"
+  {
+    printf '# KataBrain client %s (instance %s). Not secret.\n' "$name" "$KB_INSTANCE"
+    printf 'KATABRAIN_CLIENT_NAME=%s\n' "$name"
+    printf 'KATABRAIN_CLIENT_TARGET=openclaw\n'
+    printf 'KATABRAIN_CLIENT_ID=%s\n' "$client_id"
+    printf 'KATABRAIN_BRAIN_URL=http://localhost:%s\n' "$KATABRAIN_PORT"
+  } > "$client_dir/client.env"
+  ok "client $client_id registered; its secret is in $(kb_secret_store_name)"
+
+  step "What $name's container needs"
+  say "  Its image: COPY --from the KataBrain client layer (integrations/openclaw/README.md)."
+  say "  Its network: the brain's, $(kb_brain_network)."
+  say "  Its environment:"
+  say "    GBRAIN_HOME=<a directory on its persistent volume, e.g. /data/.katabrain>"
+  say "    GBRAIN_REMOTE_ISSUER_URL=http://localhost:$KATABRAIN_PORT/"
+  say "    GBRAIN_REMOTE_MCP_URL=http://localhost:$KATABRAIN_PORT/mcp"
+  say "    GBRAIN_REMOTE_CLIENT_ID=$client_id"
+  say "    GBRAIN_REMOTE_CLIENT_SECRET=<from ./kb client secret $name; keep it in your secret store>"
+  say "    KATABRAIN_BRAIN_RELAY=gbrain:$KATABRAIN_PORT"
+  next "inside the container: /opt/katabrain/bin/katabrain-openclaw-setup, then /opt/katabrain/bin/katabrain-verify"
+}
+
+# The Compose network a container must join to reach the brain by name.
+kb_brain_network() { printf '%s_default' "$KB_INSTANCE"; }
+
+# kb client secret <name>: prints an OpenClaw client's secret, to hand to its
+# container's own secret store. Terminals never need it: their launcher reads
+# the keychain.
+kb_client_secret() {
+  local name="${1:-}"
+  [[ -n "$name" && $# -eq 1 ]] || die "usage: ./kb client secret <name>"
+  kb_load_settings
+  kb_require_secret_store
+  [[ -f "$KB_CLIENTS_DIR/$name/client.env" ]] || die "no client named $name; ./kb client list shows them"
+  [[ "$(kb_client_env "$name" KATABRAIN_CLIENT_TARGET || true)" == openclaw ]] ||
+    die "$name is a terminal client; its launcher reads the secret itself, so there is nothing to copy"
+  store_get "$KB_CLIENT_KEYCHAIN_SERVICE" "$name" || die "the secret for $name is missing"
+  printf '\n'
+}
+
 # kb_register_client <name> <store service> <store account> <label>: registers
 # an OAuth client (client_credentials, read and write on the default source)
 # and sets KB_REGISTERED_ID. Gbrain prints the secret once; it is captured
@@ -189,7 +254,7 @@ kb_client_list() {
   names="$(kb_client_names)"
   if [[ -z "$names" ]]; then
     say "no clients yet"
-    next "./kb client add <claude-code|codex|copilot>"
+    next "./kb client add <claude-code|codex|copilot|openclaw>"
     return 0
   fi
 
@@ -213,7 +278,11 @@ kb_client_list() {
       state="${state:-unknown to the brain}"
     fi
     say "  $name  ($(kb_client_title "$target"), $state)"
-    say "    ${KB_DIM}${id:0:18}…  skill: ${skill:-?}${KB_RESET}"
+    if [[ "$target" == openclaw ]]; then
+      say "    ${KB_DIM}${id:0:18}…  in its own container (./kb client secret $name)${KB_RESET}"
+    else
+      say "    ${KB_DIM}${id:0:18}…  skill: ${skill:-?}${KB_RESET}"
+    fi
   done <<<"$names"
   next "./kb client revoke <name> cuts one off; ./kb client add <terminal> adds another."
 }
