@@ -110,6 +110,12 @@ kb_agent_onboard() {
     return 0
   fi
 
+  # AlphaClaw 0.9.37 and its OpenClaw 2026.10.2 disagree on where a fresh
+  # agent's credentials go; preparing the store with OpenClaw's own code first
+  # lets onboarding through (images/agent/prepare-auth-store.mjs).
+  kb_compose exec -T agent katabrain-agent-prepare >/dev/null 2>&1 ||
+    warn "could not prepare the agent's credential store; onboarding may fail with AUTH_PROFILE_MIGRATION_REQUIRED"
+
   step "Onboarding the agent (about two minutes)"
   say "  AlphaClaw sets up its workspace in $KATABRAIN_AGENT_REPO, connects @$KATABRAIN_TELEGRAM_BOT"
   say "  and selects $KATABRAIN_AGENT_MODEL."
@@ -124,12 +130,35 @@ kb_agent_onboard() {
     printf '{"vars":[{"key":"ANTHROPIC_API_KEY","value":"%s"},{"key":"GITHUB_TOKEN","value":"%s"},{"key":"GITHUB_WORKSPACE_REPO","value":"%s"},{"key":"TELEGRAM_BOT_TOKEN","value":"%s"}],"modelKey":"%s"}' \
       "$anthropic" "$github" "$KATABRAIN_AGENT_REPO" "$telegram" "$KATABRAIN_AGENT_MODEL")
   unset anthropic github telegram
+  # AlphaClaw logs the `openclaw onboard` command line, which carries the model
+  # key and the gateway token, whether onboarding succeeds or not. Recreating
+  # the container discards that log; the volume, and the onboarding, stay.
+  kb_agent_drop_logs
   if [[ "$KB_LAST_STATUS" != 200 ]] || ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' <<<"$KB_LAST_BODY"; then
     die "onboarding failed ($KB_LAST_STATUS): $(sed -n 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' <<<"$KB_LAST_BODY")"
   fi
   ok "onboarded: workspace $KATABRAIN_AGENT_REPO, bot @$KATABRAIN_TELEGRAM_BOT, model $KATABRAIN_AGENT_MODEL"
   # The gateway starts in the background after onboarding.
   kb_wait_healthy "$(kb_agent_container)" 300 || warn "the agent is slow to report healthy after onboarding"
+}
+
+kb_agent_restart() {
+  kb_compose restart agent >/dev/null 2>&1 || die "could not restart the agent"
+  kb_wait_healthy "$(kb_agent_container)" 300 || die "the agent did not come back; ./kb compose logs agent"
+}
+
+# Commits what AlphaClaw rewrote while booting, and moves the governing-file
+# baseline past kb's own changes (never past unreviewed ones).
+kb_agent_settle() {
+  local out
+  out="$(kb_compose exec -T agent katabrain-agent-finish --settle 2>&1)" ||
+    { printf '%s\n' "$out" | sed 's/^/  /' >&2; die "could not settle the agent's workspace"; }
+  printf '%s\n' "$out" | sed 's/^\[agent-finish\] /  /'
+}
+
+kb_agent_drop_logs() {
+  kb_compose_secrets up --detach --force-recreate --no-deps agent >/dev/null 2>&1 ||
+    warn "could not recreate the agent; its log may hold the model key: ./kb compose up -d --force-recreate agent"
 }
 
 # 4. Inside the container; a restart applies a changed session bootstrap.
@@ -141,11 +170,11 @@ kb_agent_finish() {
     die "the agent could not be finished; fix the error above and run ./kb agent finish"
   fi
   printf '%s\n' "$out" | sed 's/^\[agent-finish\] /  /'
-  if grep -q 'every session now loads' <<<"$out"; then
-    say "  restarting the agent so new sessions load the memory contract"
-    kb_compose restart agent >/dev/null 2>&1 || die "could not restart the agent"
-    kb_wait_healthy "$(kb_agent_container)" 300 || die "the agent did not come back; ./kb compose logs agent"
+  if grep -q 'restart needed' <<<"$out"; then
+    say "  restarting the agent to apply that"
+    kb_agent_restart
   fi
+  kb_agent_settle
   local rc=0
   kb_compose exec -T agent agent-selfcheck 2>&1 | sed 's/^/  /' || rc=$?
   (( rc == 0 )) || warn "the agent self-check reported something above; ./kb status shows it again."
@@ -186,13 +215,17 @@ kb_agent_pair() {
   IFS=$'\t' read -r code id who <<<"$line"
   say "  Message from $who (Telegram id $id)."
   confirm "Is that you? Approving lets this account talk to your agent" || die "not approved"
-  kb_compose exec -T agent katabrain-agent-pair approve "$code" >/dev/null ||
+  [[ "$id" =~ ^-?[0-9]+$ ]] || die "OpenClaw reported no Telegram id for that request"
+  kb_compose exec -T agent katabrain-agent-finish --checkpoint >/dev/null 2>&1 ||
+    die "could not set the agent's own pending changes apart before pairing"
+  kb_compose exec -T agent katabrain-agent-pair approve "$code" "$id" >/dev/null ||
     die "OpenClaw refused the pairing code"
-  if [[ "$id" =~ ^-?[0-9]+$ ]]; then
-    KATABRAIN_TELEGRAM_CHAT_ID="$id"
-    kb_write_settings
-  fi
-  ok "paired: $who can talk to @$KATABRAIN_TELEGRAM_BOT"
+  KATABRAIN_TELEGRAM_CHAT_ID="$id"
+  kb_write_settings
+  ok "paired: $who can talk to @$KATABRAIN_TELEGRAM_BOT, and approves anything outside its allowlist"
+  say "  restarting the agent to apply it"
+  kb_agent_restart
+  kb_agent_settle
   next "in Telegram, ask your bot to remember something, then ask it back."
 }
 

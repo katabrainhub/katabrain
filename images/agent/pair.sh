@@ -4,7 +4,9 @@
 #
 #     katabrain-agent-pair list              one pending request per line:
 #                                            <code> TAB <sender id> TAB <who>
-#     katabrain-agent-pair approve <code>    allow that sender to talk to the agent
+#     katabrain-agent-pair approve <code> <sender id>
+#                                            allow that sender to talk to the agent,
+#                                            and name them the channel's exec approver
 #
 # OpenClaw's Telegram channel answers an unknown sender with a pairing code and
 # ignores them until the code is approved; kb shows who asked before approving.
@@ -12,6 +14,12 @@
 set -Eeuo pipefail
 
 readonly OPENCLAW_DIR="/data/.openclaw"
+
+# Pairing goes through the running gateway, which wants its token: a Compose
+# secret, absent from a `docker compose exec` shell until loaded.
+# shellcheck source=../shared/secrets.sh
+source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
+katabrain_load_secrets || exit 64
 
 openclaw_live() {
   env ALPHACLAW_ROOT_DIR=/data HOME=/data OPENCLAW_HOME=/data \
@@ -42,12 +50,17 @@ case "${1:-}" in
       });'
     ;;
   approve)
-    code="${2:-}"
-    [[ "$code" =~ ^[A-Za-z0-9_-]{3,64}$ ]] || { echo "usage: katabrain-agent-pair approve <code>" >&2; exit 64; }
+    code="${2:-}" sender="${3:-}"
+    [[ "$code" =~ ^[A-Za-z0-9_-]{3,64}$ && "$sender" =~ ^-?[0-9]{1,20}$ ]] ||
+      { echo "usage: katabrain-agent-pair approve <code> <sender id>" >&2; exit 64; }
     openclaw_live pairing approve telegram "$code"
+    # The paired owner is the one who may approve, from Telegram, a command
+    # outside the allowlist; without a named approver such requests just fail.
+    openclaw_live config set channels.telegram.execApprovals \
+      "{\"enabled\":true,\"approvers\":[\"$sender\"]}" --strict-json >/dev/null
     ;;
   *)
-    echo "usage: katabrain-agent-pair list | approve <code>" >&2
+    echo "usage: katabrain-agent-pair list | approve <code> <sender id>" >&2
     exit 64
     ;;
 esac

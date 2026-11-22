@@ -355,6 +355,8 @@ kb_cmd_secrets() {
         kb_secret_in_use "$name" || continue
         if secret_has "$name"; then
           ok "$name  ${KB_DIM}$(secret_field "$name" 4)${KB_RESET}"
+        elif [[ "$(secret_field "$name" 2)" == register ]]; then
+          say "  - $name  ${KB_DIM}$(secret_field "$name" 4); ./kb up registers it${KB_RESET}"
         else
           warn "$name is missing  ($(secret_field "$name" 4))"
         fi
