@@ -28,7 +28,8 @@ kb_cmd_client() {
     list) kb_client_list "$@" ;;
     revoke) kb_client_revoke "$@" ;;
     secret) kb_client_secret "$@" ;;
-    *) die "usage: ./kb client add <claude-code|codex|copilot|openclaw> [--name NAME] [--force] | list | revoke <name> | secret <name>" ;;
+    refresh) kb_client_refresh "$@" ;;
+    *) die "usage: ./kb client add <claude-code|codex|copilot|openclaw> [--name NAME] [--force] | list | revoke <name> | secret <name> | refresh" ;;
   esac
 }
 
@@ -186,6 +187,36 @@ kb_client_add_openclaw() {
   say "    GBRAIN_REMOTE_CLIENT_SECRET=<from ./kb client secret $name; keep it in your secret store>"
   say "    KATABRAIN_BRAIN_RELAY=gbrain:$KATABRAIN_PORT"
   next "inside the container: /opt/katabrain/bin/katabrain-openclaw-setup, then /opt/katabrain/bin/katabrain-verify"
+}
+
+# kb client refresh: after an update, every terminal's installed copy gets
+# this release's launcher and SKILL.md, and points at this release's image.
+# Nothing is registered again; the credentials stay.
+kb_client_refresh() {
+  [[ $# -eq 0 ]] || die "usage: ./kb client refresh"
+  kb_brain_prepare
+  local name target skill env tmp refreshed=0
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    target="$(kb_client_env "$name" KATABRAIN_CLIENT_TARGET || printf 'claude-code')"
+    [[ "$target" == openclaw ]] && continue
+    skill="$(kb_client_env "$name" KATABRAIN_SKILL_DIR || true)"
+    env="$KB_CLIENTS_DIR/$name/client.env"
+    tmp="$(mktemp "$KB_CLIENTS_DIR/$name/.client.XXXXXX")"
+    sed -e "s#^KATABRAIN_CLIENT_IMAGE=.*#KATABRAIN_CLIENT_IMAGE=$KB_GBRAIN_IMAGE#" \
+        -e "s#^KATABRAIN_BRAIN_URL=.*#KATABRAIN_BRAIN_URL=http://localhost:$KATABRAIN_PORT#" \
+        -e "s#^KATABRAIN_BRAIN_CONTAINER=.*#KATABRAIN_BRAIN_CONTAINER=$(kb_brain_container)#" \
+        -e "s#^KATABRAIN_DOCKER=.*#KATABRAIN_DOCKER=$KB_DOCKER#" "$env" > "$tmp"
+    mv "$tmp" "$env"
+    if [[ -n "$skill" && -f "$skill/.katabrain" ]] && grep -qx "client=$name instance=$KB_INSTANCE" "$skill/.katabrain"; then
+      kb_install_skill "$skill" "$KB_CLIENTS_DIR/$name" "$name"
+      ok "$name: skill refreshed in $skill"
+    else
+      warn "$name: its skill is no longer where kb installed it; ./kb client revoke $name and add it again"
+    fi
+    refreshed=$(( refreshed + 1 ))
+  done < <(kb_client_names)
+  (( refreshed )) || say "  no terminal clients to refresh"
 }
 
 # The Compose network a container must join to reach the brain by name.

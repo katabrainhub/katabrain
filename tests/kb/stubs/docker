@@ -13,6 +13,10 @@
 # filled by the `tar` containers kb runs; pg_dump prints $STUB_DIR/db (or a
 # fixed dump) and pg_restore stores what it reads in $STUB_DIR/restored-db.
 # $STUB_DIR/facts overrides the brain's "pages clients managed" answer.
+#
+# Doctor: containers run this checkout's pinned images and versions unless
+# $STUB_DIR/status.<container>, health.<container>, image.<container> or
+# agent-versions say otherwise.
 
 set -Eeuo pipefail
 
@@ -29,6 +33,17 @@ record_env() {
     fi
   } >> "$STUB_DIR/docker-env.log"
 }
+
+pins() { sed -n "s/^$1=//p" "$(dirname "$0")/../../../versions.env"; }
+pinned_image() {
+  case "$1" in
+    *-gbrain-1) printf 'katabrain-local/gbrain:%s\n' "$(pins GBRAIN_VERSION)" ;;
+    *-agent-1) printf 'katabrain-local/agent:%s-gbrain%s\n' "$(pins ALPHACLAW_VERSION)" "$(pins GBRAIN_VERSION)" ;;
+    *) pins PGVECTOR_IMAGE ;;
+  esac
+}
+# file_or <file> <default...>: the file's content when it exists.
+file_or() { local f="$1"; shift; if [[ -f "$f" ]]; then cat "$f"; else printf '%s\n' "$@"; fi; }
 
 vol_of() { # the volume name in "-v <name>:/data[:ro]"
   local a
@@ -50,7 +65,13 @@ case "${1:-}" in
     exit $?
     ;;
   inspect)
-    if [[ "$*" == *Health* ]]; then echo healthy; else echo "${STUB_RUNNING:-true}"; fi
+    c="${*: -1}"
+    case "$*" in
+      *Health*) file_or "$STUB_DIR/health.$c" healthy ;;
+      *State.Status*) file_or "$STUB_DIR/status.$c" running ;;
+      *Config.Image*) if [[ -f "$STUB_DIR/image.$c" ]]; then cat "$STUB_DIR/image.$c"; else pinned_image "$c"; fi ;;
+      *) echo "${STUB_RUNNING:-true}" ;;
+    esac
     ;;
   run)
     record_env "$@"
@@ -70,6 +91,11 @@ case "${1:-}" in
       *'page_count // 0'*)
         if [[ -f "$STUB_DIR/facts" ]]; then cat "$STUB_DIR/facts"; elif [[ "$*" == *"writer status"* ]]; then printf '12 3 true'; else printf '12 3'; fi
         exit 0
+        ;;
+      *"gbrain --version"*) printf 'gbrain %s\n' "$(pins GBRAIN_VERSION)" ;;
+      *"katabrain-agent-versions"*)
+        file_or "$STUB_DIR/agent-versions" "alphaclaw $(pins ALPHACLAW_VERSION)" "openclaw $(pins OPENCLAW_VERSION)" \
+          "plugin @openclaw/telegram $(pins OPENCLAW_VERSION)"
         ;;
       *"auth register-client"*)
         # The format Gbrain pins byte for byte; the secret is a test value.
