@@ -26,6 +26,10 @@ projects; we will help route a report if you are unsure.
   hands secrets over on stdin or in the environment of the one process that
   needs them, never on a command line, and they reach containers as Compose
   secrets (files inside the container, absent from `docker inspect`).
+- **Backups are encrypted.** A `kb backup` file holds the secrets and the
+  data, under AES-256 with a key derived from the recovery passphrase in your
+  keychain. Keep that passphrase in a password manager: without it a backup
+  cannot be restored elsewhere, and with it anyone holding the file can.
 - **Copilot CLI can borrow another terminal's skill.** It also reads Claude
   Code's and Codex's skill folders, so it may act with their credential.
   Revoking a client still disables every copy of that client's skill.

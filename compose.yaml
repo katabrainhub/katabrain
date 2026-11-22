@@ -82,6 +82,8 @@ services:
       TZ: ${KATABRAIN_TZ:-UTC}
       GBRAIN_GIT_AUTHOR_NAME: ${KATABRAIN_GIT_AUTHOR_NAME:-KataBrain}
       GBRAIN_GIT_AUTHOR_EMAIL: ${KATABRAIN_GIT_AUTHOR_EMAIL:-katabrain@localhost}
+      # Off only for `kb restore --test`'s throwaway brain, which must not sync.
+      GBRAIN_AUTOPILOT_ENABLED: ${KATABRAIN_AUTOPILOT:-true}
     secrets:
       # Targets are the variable names Gbrain reads; readable by the bun user
       # (1000), which every Gbrain process runs as.

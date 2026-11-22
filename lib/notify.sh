@@ -59,7 +59,23 @@ kb_notify_collect() {
   if kb_agent_enabled; then
     kb_notify_collect_agent
   fi
+  kb_notify_collect_backup
   kb_notify_collect_tokens
+}
+
+# A backup counts once there has been one; from then on, two days without a
+# new one is an alert.
+kb_notify_collect_backup() {
+  local age
+  if ! age="$(kb_backup_age)"; then
+    note "Backups: none yet (./kb backup schedule makes them daily)."
+  elif (( age > 2 * 86400 )); then
+    alert "No backup for $(( age / 86400 )) days. Take one: ./kb backup"
+  elif (( age >= 3600 )); then
+    note "Last backup: $(( age / 3600 )) hours ago."
+  else
+    note "Last backup: under an hour ago."
+  fi
 }
 
 kb_notify_collect_brain() {
@@ -258,25 +274,45 @@ kb_notify_schedule() {
   mkdir -p "$KB_CONFIG_DIR/notify"
 
   if [[ "$(uname -s)" == Darwin ]]; then
-    kb_notify_launchd summary "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>$hour</integer><key>Minute</key><integer>$minute</integer></dict>"
-    kb_notify_launchd alerts "<key>StartInterval</key><integer>1800</integer>"
+    kb_schedule_launchd notify-summary \
+      "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>$hour</integer><key>Minute</key><integer>$minute</integer></dict>" \
+      notify summary
+    kb_schedule_launchd notify-alerts "<key>StartInterval</key><integer>1800</integer>" notify alerts
   else
     command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1 ||
       die "no systemd user session here; run the two commands from your scheduler of choice:
   $KB_ROOT/kb notify summary   (daily)
   $KB_ROOT/kb notify alerts    (every 30 minutes)"
-    kb_notify_systemd summary "OnCalendar=*-*-* $(printf '%02d:%02d' "$hour" "$minute"):00"
-    kb_notify_systemd alerts $'OnBootSec=5min\nOnUnitActiveSec=30min'
+    kb_schedule_systemd notify-summary "OnCalendar=*-*-* $(printf '%02d:%02d' "$hour" "$minute"):00" notify summary
+    kb_schedule_systemd notify-alerts $'OnBootSec=5min\nOnUnitActiveSec=30min' notify alerts
   fi
   ok "summary daily at $(printf '%02d:%02d' "$hour" "$minute"), alerts checked every 30 minutes"
   next "./kb notify test  sends one message now"
 }
 
-kb_notify_launchd() {
-  local job="$1" timing="$2" label plist
-  label="$(kb_notify_label "$job")"
+kb_notify_unschedule() {
+  kb_schedule_remove notify-summary
+  kb_schedule_remove notify-alerts
+  ok "notifications unscheduled"
+  next "./kb notify schedule  turns them back on"
+}
+
+# --- Jobs on this machine's scheduler, shared by notify and backup ----------------------------
+#
+# A job runs ./kb with its arguments for this instance: a launchd agent in
+# ~/Library/LaunchAgents on macOS, a systemd user timer on Linux.
+
+kb_job_label() { printf 'com.katabrain.%s.%s' "$KB_INSTANCE" "$1"; }
+kb_job_unit() { printf 'katabrain-%s-%s' "$KB_INSTANCE" "$1"; }
+
+# kb_schedule_launchd <job> <timing plist fragment> <kb args...>
+kb_schedule_launchd() {
+  local job="$1" timing="$2" label plist args="" arg
+  shift 2
+  for arg in "$@"; do args+="<string>$arg</string>"; done
+  label="$(kb_job_label "$job")"
   plist="$HOME/Library/LaunchAgents/$label.plist"
-  mkdir -p "$HOME/Library/LaunchAgents"
+  mkdir -p "$HOME/Library/LaunchAgents" "$KB_CONFIG_DIR/notify"
   cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -284,7 +320,7 @@ kb_notify_launchd() {
 <dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>$KB_ROOT/kb</string><string>notify</string><string>$job</string></array>
+  <array><string>/bin/bash</string><string>$KB_ROOT/kb</string>$args</array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>KATABRAIN_INSTANCE</key><string>$KB_INSTANCE</string>
@@ -302,24 +338,26 @@ EOF
   launchctl bootstrap "gui/$(id -u)" "$plist" || die "launchd refused $plist"
 }
 
-kb_notify_systemd() {
+# kb_schedule_systemd <job> <[Timer] lines> <kb args...>
+kb_schedule_systemd() {
   local job="$1" timing="$2" unit dir
-  unit="katabrain-$KB_INSTANCE-notify-$job"
+  shift 2
+  unit="$(kb_job_unit "$job")"
   dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   mkdir -p "$dir"
   cat > "$dir/$unit.service" <<EOF
 [Unit]
-Description=KataBrain ($KB_INSTANCE) notify $job
+Description=KataBrain ($KB_INSTANCE) $*
 
 [Service]
 Type=oneshot
 Environment=KATABRAIN_INSTANCE=$KB_INSTANCE
 Environment="KATABRAIN_CONFIG_DIR=$KB_CONFIG_DIR"
-ExecStart=/bin/bash "$KB_ROOT/kb" notify $job
+ExecStart=/bin/bash "$KB_ROOT/kb" $*
 EOF
   cat > "$dir/$unit.timer" <<EOF
 [Unit]
-Description=KataBrain ($KB_INSTANCE) notify $job
+Description=KataBrain ($KB_INSTANCE) $*
 
 [Timer]
 $timing
@@ -332,30 +370,28 @@ EOF
   systemctl --user enable --now "$unit.timer" >/dev/null 2>&1 || die "systemd refused $unit.timer"
 }
 
-kb_notify_unschedule() {
-  local job label unit dir
-  for job in summary alerts; do
-    if [[ "$(uname -s)" == Darwin ]]; then
-      label="$(kb_notify_label "$job")"
-      launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-      rm -f "$HOME/Library/LaunchAgents/$label.plist"
-    else
-      unit="katabrain-$KB_INSTANCE-notify-$job"
-      dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-      systemctl --user disable --now "$unit.timer" >/dev/null 2>&1 || true
-      rm -f "$dir/$unit.service" "$dir/$unit.timer"
-      systemctl --user daemon-reload >/dev/null 2>&1 || true
-    fi
-  done
-  ok "notifications unscheduled"
-  next "./kb notify schedule  turns them back on"
+kb_schedule_remove() {
+  local job="$1" label unit dir
+  if [[ "$(uname -s)" == Darwin ]]; then
+    label="$(kb_job_label "$job")"
+    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
+    rm -f "$HOME/Library/LaunchAgents/$label.plist"
+  else
+    unit="$(kb_job_unit "$job")"
+    dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    systemctl --user disable --now "$unit.timer" >/dev/null 2>&1 || true
+    rm -f "$dir/$unit.service" "$dir/$unit.timer"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+}
+
+kb_job_scheduled() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    [[ -f "$HOME/Library/LaunchAgents/$(kb_job_label "$1").plist" ]]
+  else
+    [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$(kb_job_unit "$1").timer" ]]
+  fi
 }
 
 # Whether the jobs are installed, for kb status.
-kb_notify_scheduled() {
-  if [[ "$(uname -s)" == Darwin ]]; then
-    [[ -f "$HOME/Library/LaunchAgents/$(kb_notify_label summary).plist" ]]
-  else
-    [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/katabrain-$KB_INSTANCE-notify-summary.timer" ]]
-  fi
-}
+kb_notify_scheduled() { kb_job_scheduled notify-summary; }

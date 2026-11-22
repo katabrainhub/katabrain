@@ -1,0 +1,466 @@
+# shellcheck shell=bash
+#
+# kb backup and kb restore: one encrypted file holds the whole deployment.
+#
+#   ./kb backup [--to DIR]     the database, the brain's and the agent's volumes,
+#                              the settings and the secrets, in one file
+#   ./kb backup list           this instance's backups, newest first
+#   ./kb backup key            the recovery passphrase, to keep in your password manager
+#   ./kb backup schedule [HH:MM] / unschedule
+#   ./kb restore --test FILE   proves the file restores, in a throwaway brain
+#   ./kb restore FILE          replaces this brain's data with the file's
+#
+# The database is dumped live (pg_dump is transactional); each volume is
+# archived while its container is paused for a moment, so a checkout or a
+# SQLite file is never caught mid-write. The archive is encrypted with
+# AES-256 and a passphrase from the secret store (PBKDF2, 600,000 rounds), so
+# the file can live in a synced folder or on another disk. On this machine the
+# passphrase comes from the store; on a new one, from you.
+
+readonly KB_BACKUP_FORMAT=1
+readonly KB_BACKUP_ITER=600000
+# Secrets tied to the data in the backup: the agent's client secret only works
+# against the client registration in the restored database. A restore puts
+# these back; every other secret is kept as it is now, and restored only where
+# it is missing (a new machine).
+readonly KB_BACKUP_BOUND_SECRETS="agent-client-secret"
+
+kb_backup_dir() { printf '%s' "${KATABRAIN_BACKUP_DIR:-$KB_CONFIG_DIR/backups}"; }
+
+kb_cmd_backup() {
+  local sub="${1:-}"
+  case "$sub" in
+    ""|--to) kb_backup_run "$@" ;;
+    list) kb_backup_list ;;
+    key) kb_backup_key ;;
+    schedule) shift; kb_backup_schedule "${1:-03:30}" ;;
+    unschedule) kb_backup_unschedule ;;
+    *) die "usage: ./kb backup [--to DIR] | list | key | schedule [HH:MM] | unschedule" ;;
+  esac
+}
+
+kb_cmd_restore() {
+  local file="" test=0 yes=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --test) test=1 ;;
+      --yes) yes=1 ;;
+      -*) die "usage: ./kb restore [--test] FILE" ;;
+      *) file="$arg" ;;
+    esac
+  done
+  [[ -n "$file" && -f "$file" ]] || die "usage: ./kb restore [--test] FILE  (./kb backup list shows them)"
+  kb_restore "$file" "$test" "$yes"
+}
+
+kb_sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+# --- Backup -------------------------------------------------------------------------
+
+KB_PAUSED=""
+kb_backup_cleanup() {
+  local container
+  for container in $KB_PAUSED; do "$KB_DOCKER" unpause "$container" >/dev/null 2>&1 || true; done
+  KB_PAUSED=""
+  [[ -z "${KB_BACKUP_WORK:-}" ]] || rm -rf "$KB_BACKUP_WORK"
+}
+
+kb_backup_run() {
+  local to=""
+  if [[ "${1:-}" == --to ]]; then
+    to="${2:-}"
+    [[ -n "$to" ]] || die "usage: ./kb backup --to DIR"
+  fi
+  kb_brain_prepare
+  kb_require_secret_store
+  kb_guard_foreign_project
+  kb_brain_running || die "the brain is not running; a backup reads it live: ./kb up first"
+  if [[ -n "$to" ]]; then
+    mkdir -p "$to" || die "cannot create $to"
+    KATABRAIN_BACKUP_DIR="$(cd "$to" && pwd)"
+    kb_write_settings
+    ok "backups go to $KATABRAIN_BACKUP_DIR from now on"
+  fi
+  local dir new_key=0 passphrase
+  dir="$(kb_backup_dir)"
+  mkdir -p "$dir" && chmod 0700 "$dir" || die "cannot use $dir for backups"
+  if ! passphrase="$(secret_get backup-passphrase)"; then
+    passphrase="$(secret_generate backup-passphrase)"
+    secret_set backup-passphrase "$passphrase"
+    new_key=1
+  fi
+
+  KB_BACKUP_WORK="$(mktemp -d)"
+  chmod 0700 "$KB_BACKUP_WORK"
+  trap kb_backup_cleanup EXIT
+  local work="$KB_BACKUP_WORK"
+
+  step "Backing up \"$KB_INSTANCE\""
+  kb_compose exec -T postgres pg_dump -U gbrain -Fc gbrain > "$work/postgres.dump" ||
+    die "pg_dump failed"
+  ok "database dumped ($(kb_human_size "$work/postgres.dump"))"
+  kb_backup_volume gbrain gbrain-data "$work/gbrain-data.tar"
+  local agent=no
+  if kb_agent_enabled && "$KB_DOCKER" volume inspect "${KB_INSTANCE}_agent-data" >/dev/null 2>&1; then
+    kb_backup_volume agent agent-data "$work/agent-data.tar"
+    agent=yes
+  fi
+
+  mkdir -p "$work/config"
+  cp "$KB_SETTINGS" "$work/config/settings.env"
+  cp "$KB_SOURCES" "$work/config/sources.json"
+  # Every secret in use except the passphrase itself, which would be useless
+  # inside the file it opens.
+  (
+    umask 077
+    while IFS= read -r name; do
+      [[ "$name" != backup-passphrase ]] && kb_secret_in_use "$name" || continue
+      value="$(secret_get "$name")" || continue
+      printf '%s=%s\n' "$name" "$value"
+    done < <(secret_names) > "$work/secrets.env"
+  )
+
+  local facts pages clients
+  facts="$(kb_compose exec -T -u bun gbrain sh -c \
+    'printf "%s %s" "$(gbrain health --json 2>/dev/null | jq -r ".page_count // 0")" \
+       "$(gbrain auth clients --json 2>/dev/null | jq -r "[.clients[]? | select(.revoked | not)] | length")"' 2>/dev/null || true)"
+  pages="${facts%% *}" clients="${facts##* }"
+  {
+    printf 'KB_BACKUP_FORMAT=%s\n' "$KB_BACKUP_FORMAT"
+    printf 'INSTANCE=%s\n' "$KB_INSTANCE"
+    printf 'CREATED_AT=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'GBRAIN_VERSION=%s\n' "$GBRAIN_VERSION"
+    printf 'ALPHACLAW_VERSION=%s\n' "$ALPHACLAW_VERSION"
+    printf 'OPENCLAW_VERSION=%s\n' "$OPENCLAW_VERSION"
+    printf 'PAGES=%s\n' "${pages:-?}"
+    printf 'CLIENTS=%s\n' "${clients:-?}"
+    printf 'AGENT=%s\n' "$agent"
+  } > "$work/manifest.env"
+  ( cd "$work" && find . -type f ! -name SHA256SUMS | sort | sed 's#^\./##' | while IFS= read -r f; do kb_sha256 "$f"; done ) \
+    > "$work/SHA256SUMS"
+
+  local file
+  file="$dir/katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
+  ( umask 077
+    tar -C "$work" -czf - . |
+      openssl enc -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -salt -pass fd:3 -out "$file.partial" \
+        3< <(printf '%s' "$passphrase") ) || { rm -f "$file.partial"; die "could not write the backup"; }
+  mv "$file.partial" "$file"
+  unset passphrase
+  kb_backup_cleanup
+  trap - EXIT
+
+  printf '%s %s\n' "$(date +%s)" "$file" > "$KB_CONFIG_DIR/backup.last"
+  kb_backup_prune "$dir"
+  ok "$(kb_human_size "$file") written to $file (${pages:-?} pages, ${clients:-?} clients$([[ $agent == yes ]] && printf ', the agent'))"
+  if (( new_key )); then
+    warn "first backup: the recovery passphrase is in $(kb_secret_store_name)."
+    warn "To restore on another machine you need it too: save ./kb backup key in your password manager."
+  fi
+  next "./kb restore --test $file  proves it restores"
+}
+
+# kb_backup_volume <service> <volume> <out>: the volume as a tar, its
+# container paused meanwhile, archived by the pinned Postgres image (it has tar).
+kb_backup_volume() {
+  local container="$KB_INSTANCE-$1-1" volume="${KB_INSTANCE}_$2" out="$3"
+  "$KB_DOCKER" volume inspect "$volume" >/dev/null 2>&1 || die "no volume $volume"
+  if [[ "$("$KB_DOCKER" inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]] &&
+      "$KB_DOCKER" pause "$container" >/dev/null 2>&1; then
+    KB_PAUSED+=" $container"
+  fi
+  "$KB_DOCKER" run --rm --network none -v "$volume:/data:ro" --entrypoint tar "$PGVECTOR_IMAGE" \
+    -C /data -cf - . > "$out" || die "could not archive $volume"
+  if [[ " $KB_PAUSED " == *" $container "* ]]; then
+    "$KB_DOCKER" unpause "$container" >/dev/null 2>&1 || warn "could not unpause $container: docker unpause $container"
+    KB_PAUSED="${KB_PAUSED/ $container/}"
+  fi
+  ok "$2 archived ($(kb_human_size "$out"))"
+}
+
+kb_human_size() {
+  local bytes
+  bytes="$(wc -c < "$1" | tr -d ' ')"
+  if (( bytes >= 1048576 )); then printf '%s MB' $(( bytes / 1048576 )); else printf '%s KB' $(( (bytes + 1023) / 1024 )); fi
+}
+
+# Keeps the newest KATABRAIN_BACKUP_KEEP (default 14) of this instance's backups.
+kb_backup_prune() {
+  local dir="$1" keep="${KATABRAIN_BACKUP_KEEP:-14}" old
+  [[ "$keep" =~ ^[0-9]+$ ]] && (( keep > 0 )) || keep=14
+  old="$(find "$dir" -maxdepth 1 -name "katabrain-$KB_INSTANCE-*.kbbackup" -type f | sort -r | tail -n +"$(( keep + 1 ))")"
+  [[ -z "$old" ]] && return 0
+  while IFS= read -r f; do rm -f "$f"; done <<<"$old"
+  ok "kept the newest $keep backups"
+}
+
+kb_backup_list() {
+  kb_load_settings
+  local dir f
+  dir="$(kb_backup_dir)"
+  step "Backups of \"$KB_INSTANCE\" in $dir"
+  f="$(find "$dir" -maxdepth 1 -name "katabrain-$KB_INSTANCE-*.kbbackup" -type f 2>/dev/null | sort -r)"
+  [[ -n "$f" ]] || { say "  none yet"; next "./kb backup"; return 0; }
+  while IFS= read -r line; do say "  $(basename "$line")  $(kb_human_size "$line")"; done <<<"$f"
+  next "./kb restore --test $(head -1 <<<"$f")"
+}
+
+kb_backup_key() {
+  kb_load_settings
+  kb_require_secret_store
+  secret_get backup-passphrase || die "no backup yet, so no passphrase: ./kb backup"
+  printf '\n'
+}
+
+# --- Restore ---------------------------------------------------------------------------
+
+# kb_restore_open <file> <work>: decrypts and unpacks, then checks every file
+# against the checksums inside.
+kb_restore_open() {
+  local file="$1" work="$2" passphrase
+  if ! passphrase="$(secret_get backup-passphrase 2>/dev/null)"; then
+    passphrase="$(ask_secret "Recovery passphrase (./kb backup key printed it on the old machine)")" ||
+      die "restore cancelled"
+  fi
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -pass fd:3 -in "$file" 3< <(printf '%s' "$passphrase") 2>/dev/null |
+    tar -xzf - -C "$work" 2>/dev/null || die "cannot open $file: wrong passphrase, or not a KataBrain backup"
+  unset passphrase
+  [[ -f "$work/manifest.env" && -f "$work/SHA256SUMS" ]] || die "$file is not a KataBrain backup"
+  ( cd "$work" && kb_sha256 -c SHA256SUMS >/dev/null 2>&1 ) || die "$file is damaged: a checksum does not match"
+  [[ "$(kb_manifest "$work" KB_BACKUP_FORMAT)" == "$KB_BACKUP_FORMAT" ]] ||
+    die "$file was written by a newer kb; update this checkout"
+}
+
+kb_manifest() { sed -n "s/^$2=//p" "$1/manifest.env" | head -n 1; }
+
+# kb_version_newer <a> <b>: true when dotted version a is newer than b.
+kb_version_newer() {
+  local IFS=. i x y
+  local -a a b
+  # shellcheck disable=SC2206
+  a=($1) b=($2)
+  for (( i = 0; i < ${#a[@]} || i < ${#b[@]}; i++ )); do
+    x="${a[i]:-0}" y="${b[i]:-0}"
+    x="${x//[!0-9]/}" y="${y//[!0-9]/}"
+    (( 10#${x:-0} > 10#${y:-0} )) && return 0
+    (( 10#${x:-0} < 10#${y:-0} )) && return 1
+  done
+  return 1
+}
+
+kb_restore() {
+  local file="$1" test="$2" yes="$3" work
+  # A new machine has no settings yet; the store comes from detection.
+  kb_read_env_file "$KB_SETTINGS" "${KB_SETTING_KEYS[@]}" 2>/dev/null || true
+  kb_load_pins
+  kb_require_docker
+  kb_require_secret_store
+  work="$(mktemp -d)"
+  chmod 0700 "$work"
+  KB_BACKUP_WORK="$work"
+  trap kb_backup_cleanup EXIT
+  kb_restore_open "$file" "$work"
+
+  local created pages clients from_gbrain from_alphaclaw
+  created="$(kb_manifest "$work" CREATED_AT)" pages="$(kb_manifest "$work" PAGES)"
+  clients="$(kb_manifest "$work" CLIENTS)" from_gbrain="$(kb_manifest "$work" GBRAIN_VERSION)"
+  from_alphaclaw="$(kb_manifest "$work" ALPHACLAW_VERSION)"
+  ok "backup of \"$(kb_manifest "$work" INSTANCE)\" from $created: $pages pages, $clients clients, Gbrain $from_gbrain"
+  # Gbrain's migrations only go forward: an older brain cannot open a newer
+  # brain's database, while a newer one migrates an older database on start.
+  if kb_version_newer "$from_gbrain" "$GBRAIN_VERSION"; then
+    die "the backup comes from Gbrain $from_gbrain, newer than this checkout's $GBRAIN_VERSION; update the checkout first"
+  fi
+  if [[ "$(kb_manifest "$work" AGENT)" == yes ]] && kb_version_newer "$from_alphaclaw" "$ALPHACLAW_VERSION"; then
+    die "the backup comes from AlphaClaw $from_alphaclaw, newer than this checkout's $ALPHACLAW_VERSION; update the checkout first"
+  fi
+
+  if (( test )); then
+    kb_restore_test "$work" "$pages" "$clients"
+  else
+    kb_restore_live "$work" "$file" "$yes"
+  fi
+}
+
+# --test: the backup restored into a throwaway brain beside this one, checked,
+# then removed. It cannot push (its GitHub token is a dummy), runs no
+# autopilot, and has its own database password and port.
+kb_restore_test() {
+  local work="$1" want_pages="$2" want_clients="$3"
+  local project="${KB_INSTANCE}-restoretest" port cfg
+  port="$(kb_free_port 3190)"
+  cfg="$work/test-config"
+  mkdir -p "$cfg"
+  cp "$work/config/sources.json" "$cfg/sources.json"
+
+  tc() {
+    (
+      kb_compose_env
+      unset COMPOSE_PROFILES
+      export COMPOSE_PROJECT_NAME="$project" KATABRAIN_CONFIG_DIR="$cfg" KATABRAIN_PORT="$port" KATABRAIN_AUTOPILOT=false
+      kb_restore_test_secrets "$work"
+      exec "$KB_DOCKER" compose --project-directory "$KB_ROOT" -f "$KB_ROOT/compose.yaml" "$@"
+    )
+  }
+  teardown() { tc down --volumes --remove-orphans >/dev/null 2>&1 || true; }
+
+  step "Restoring into a throwaway brain (\"$project\", port $port)"
+  teardown
+  tc up --detach --wait postgres >/dev/null 2>&1 || { teardown; die "the test database did not start"; }
+  if ! tc exec -T postgres pg_restore -U gbrain -d gbrain --no-owner --exit-on-error < "$work/postgres.dump"; then
+    teardown
+    die "the database dump did not restore"
+  fi
+  ok "database restored"
+  kb_restore_volume "${project}_gbrain-data" "$project" gbrain-data "$work/gbrain-data.tar"
+  if ! tc up --detach --wait --wait-timeout 600 gbrain >/dev/null 2>&1; then
+    warn "the restored brain did not become healthy; its last log lines:"
+    tc logs --tail 30 gbrain >&2 || true
+    teardown
+    die "the backup does not restore into a working brain"
+  fi
+  ok "the restored brain is healthy"
+
+  local facts pages clients managed
+  facts="$(tc exec -T -u bun gbrain sh -c \
+    'printf "%s %s %s" "$(gbrain health --json 2>/dev/null | jq -r ".page_count // 0")" \
+       "$(gbrain auth clients --json 2>/dev/null | jq -r "[.clients[]? | select(.revoked | not)] | length")" \
+       "$(gbrain sources writer status --json 2>/dev/null | jq -r .enabled)"' 2>/dev/null || true)"
+  read -r pages clients managed <<<"$facts"
+  local failed=0
+  if [[ "$pages" == "$want_pages" ]]; then ok "$pages pages, as backed up"; else warn "$pages pages, but the backup recorded $want_pages"; failed=1; fi
+  if [[ "$clients" == "$want_clients" ]]; then ok "$clients clients, as backed up"; else warn "$clients clients, but the backup recorded $want_clients"; failed=1; fi
+  if [[ "$managed" == true ]]; then ok "managed persistence state restored"; else warn "managed persistence is not active in the restored brain"; failed=1; fi
+  if [[ -f "$work/agent-data.tar" ]]; then
+    if tar -tf "$work/agent-data.tar" 2>/dev/null | grep -q '^\./\.openclaw/openclaw\.json$'; then
+      ok "the agent's volume is complete (its configuration is in it)"
+    else
+      warn "the agent's volume archive lacks .openclaw/openclaw.json"; failed=1
+    fi
+  fi
+  teardown
+  ok "throwaway brain removed"
+  (( failed == 0 )) || die "the backup restored, but not completely; see the lines above"
+  next "nothing; this backup restores. ./kb restore FILE would put it in place"
+}
+
+# The throwaway brain's secrets: the backup's own model keys (proving the
+# secrets in the file restore too), and new values for the rest.
+kb_restore_test_secrets() {
+  local work="$1" password
+  password="$(openssl rand -hex 24)"
+  export KATABRAIN_SECRET_POSTGRES_PASSWORD="$password"
+  export KATABRAIN_SECRET_DATABASE_URL="postgresql://gbrain:${password}@postgres:5432/gbrain?sslmode=disable"
+  export KATABRAIN_SECRET_OPENAI_API_KEY="$(sed -n 's/^openai-api-key=//p' "$work/secrets.env")"
+  export KATABRAIN_SECRET_ANTHROPIC_API_KEY="$(sed -n 's/^anthropic-api-key=//p' "$work/secrets.env")"
+  export KATABRAIN_SECRET_ADMIN_TOKEN="$(openssl rand -hex 32)"
+  export KATABRAIN_SECRET_GITHUB_PAT="restore-test-cannot-push"
+}
+
+# kb_restore_volume <volume> <project> <name> <tar>: a fresh volume, labeled
+# as Compose and kb label their own, filled from the archive (owners kept).
+kb_restore_volume() {
+  local volume="$1" project="$2" name="$3" archive="$4"
+  "$KB_DOCKER" volume rm "$volume" >/dev/null 2>&1 || true
+  "$KB_DOCKER" volume create --label "com.docker.compose.project=$project" \
+    --label "com.docker.compose.volume=$name" --label io.katabrain.kb=1 "$volume" >/dev/null ||
+    die "could not create $volume"
+  "$KB_DOCKER" run --rm -i --network none -v "$volume:/data" --entrypoint tar "$PGVECTOR_IMAGE" \
+    -C /data -xpf - < "$archive" || die "could not restore $volume"
+  ok "$name restored"
+}
+
+kb_restore_live() {
+  local work="$1" file="$2" yes="$3"
+  local fresh=0
+  [[ -f "$KB_SETTINGS" ]] || fresh=1
+
+  if (( ! yes )); then
+    warn "this replaces everything \"$KB_INSTANCE\" holds now (database, brain and agent volumes)"
+    warn "with the backup from $(kb_manifest "$work" CREATED_AT)."
+    confirm "Restore it" || die "nothing changed"
+  fi
+
+  # A safety copy of what is about to be replaced, while it still exists.
+  if (( ! fresh )) && kb_find_docker && kb_brain_running; then
+    say "  taking a backup of the current state first"
+    ( kb_backup_run ) || die "could not back up the current state; nothing changed"
+  fi
+
+  if (( fresh )); then
+    mkdir -p "$KB_CONFIG_DIR" && chmod 0700 "$KB_CONFIG_DIR"
+    # The secret store is the machine's own choice, not the old one's.
+    grep -v '^KATABRAIN_KEYSTORE=' "$work/config/settings.env" > "$KB_SETTINGS"
+    cp "$work/config/sources.json" "$KB_SOURCES"
+    chmod 0600 "$KB_SETTINGS"
+    ok "settings restored to $KB_CONFIG_DIR"
+  fi
+  kb_load_settings
+  kb_require_secret_store
+
+  local line name value
+  while IFS= read -r line; do
+    name="${line%%=*}" value="${line#*=}"
+    if [[ " $KB_BACKUP_BOUND_SECRETS " == *" $name "* ]] || ! secret_has "$name"; then
+      secret_set "$name" "$value"
+    fi
+  done < "$work/secrets.env"
+  ok "secrets in $(kb_secret_store_name): the ones tied to the data restored, the rest kept"
+
+  step "Replacing the data of \"$KB_INSTANCE\""
+  kb_compose down --remove-orphans >/dev/null 2>&1 || true
+  local v
+  for v in postgres-data gbrain-data agent-data; do
+    "$KB_DOCKER" volume rm "${KB_INSTANCE}_$v" >/dev/null 2>&1 || true
+  done
+  kb_compose_secrets up --detach --wait postgres >/dev/null 2>&1 || die "the database did not start"
+  kb_compose exec -T postgres pg_restore -U gbrain -d gbrain --no-owner --exit-on-error < "$work/postgres.dump" ||
+    die "the database dump did not restore; the data of \"$KB_INSTANCE\" is now incomplete: restore another backup"
+  ok "database restored"
+  kb_restore_volume "${KB_INSTANCE}_gbrain-data" "$KB_INSTANCE" gbrain-data "$work/gbrain-data.tar"
+  if [[ -f "$work/agent-data.tar" ]]; then
+    kb_restore_volume "${KB_INSTANCE}_agent-data" "$KB_INSTANCE" agent-data "$work/agent-data.tar"
+  fi
+  kb_backup_cleanup
+  trap - EXIT
+  ok "restored from $file"
+  (( fresh )) && warn "terminals are not part of a backup: on this machine, add them again with ./kb client add"
+  next "./kb up"
+}
+
+# --- Schedule ---------------------------------------------------------------------------
+
+kb_backup_schedule() {
+  local at="$1" hour minute
+  [[ "$at" =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]] || die "the time must be HH:MM"
+  hour=$(( 10#${at%%:*} )) minute=$(( 10#${at##*:} ))
+  kb_load_settings
+  mkdir -p "$KB_CONFIG_DIR/notify"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    kb_schedule_launchd backup \
+      "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>$hour</integer><key>Minute</key><integer>$minute</integer></dict>" \
+      backup
+  else
+    command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1 ||
+      die "no systemd user session here; run $KB_ROOT/kb backup daily from your scheduler of choice"
+    kb_schedule_systemd backup "OnCalendar=*-*-* $(printf '%02d:%02d' "$hour" "$minute"):00" backup
+  fi
+  ok "a backup every day at $(printf '%02d:%02d' "$hour" "$minute"), to $(kb_backup_dir)"
+  next "./kb backup  takes one now"
+}
+
+kb_backup_unschedule() {
+  kb_load_settings
+  kb_schedule_remove backup
+  ok "daily backups unscheduled"
+}
+
+# For kb status and the morning summary: seconds since the last backup, or
+# nothing when there is none.
+kb_backup_age() {
+  local when
+  [[ -f "$KB_CONFIG_DIR/backup.last" ]] || return 1
+  read -r when _ < "$KB_CONFIG_DIR/backup.last" || return 1
+  [[ "$when" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' $(( $(date +%s) - when ))
+}

@@ -157,6 +157,7 @@ readonly KB_SECRETS=(
   "gateway-token|generate|KATABRAIN_SECRET_GATEWAY_TOKEN|the agent gateway's token|agent"
   "webhook-token|generate|KATABRAIN_SECRET_WEBHOOK_TOKEN|the agent's webhook token|agent"
   "agent-client-secret|register|KATABRAIN_SECRET_AGENT_CLIENT_SECRET|the agent's own brain credential|agent"
+  "backup-passphrase|backup|-|the recovery passphrase of your backups|brain"
 )
 
 # The secrets this instance uses: the brain's, plus the agent's when it has one.
@@ -189,7 +190,7 @@ secret_generate() {
     # Gbrain wants 32+ of [A-Za-z0-9_-]; hex also needs no escaping inside
     # the database URL.
     admin-token|gateway-token|webhook-token) openssl rand -hex 32 ;;
-    postgres-password|setup-password) openssl rand -hex 24 ;;
+    postgres-password|setup-password|backup-passphrase) openssl rand -hex 24 ;;
     *) return 1 ;;
   esac
 }
@@ -202,7 +203,7 @@ secret_shape() {
     github-pat|agent-github-pat) [[ "$2" =~ ^(github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,})$ ]] ;;
     telegram-bot-token) [[ "$2" =~ ^[0-9]{5,}:[A-Za-z0-9_-]{30,}$ ]] ;;
     admin-token|gateway-token|webhook-token) [[ "$2" =~ ^[A-Za-z0-9_-]{32,}$ ]] ;;
-    postgres-password|setup-password) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
+    postgres-password|setup-password|backup-passphrase) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
     agent-client-secret) [[ "$2" =~ ^[A-Za-z0-9_.~-]{16,}$ ]] ;;
     *) return 1 ;;
   esac
@@ -357,6 +358,8 @@ kb_cmd_secrets() {
           ok "$name  ${KB_DIM}$(secret_field "$name" 4)${KB_RESET}"
         elif [[ "$(secret_field "$name" 2)" == register ]]; then
           say "  - $name  ${KB_DIM}$(secret_field "$name" 4); ./kb up registers it${KB_RESET}"
+        elif [[ "$(secret_field "$name" 2)" == backup ]]; then
+          say "  - $name  ${KB_DIM}$(secret_field "$name" 4); the first ./kb backup creates it${KB_RESET}"
         else
           warn "$name is missing  ($(secret_field "$name" 4))"
         fi
@@ -386,6 +389,9 @@ kb_rotate_secret() {
       ;;
     agent-client-secret)
       die "to replace the agent's brain credential, revoke and re-register it: ./kb agent reconnect (milestone 6)"
+      ;;
+    backup-passphrase)
+      die "backups already written need the current passphrase, so it is not rotated; ./kb backup key prints it"
       ;;
     *)
       value="$(kb_prompt_secret "$name" required)"

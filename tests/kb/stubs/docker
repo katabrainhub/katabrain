@@ -8,6 +8,11 @@
 # $STUB_DIR/ps and $STUB_DIR/volumes, when present, are what `docker ps` and
 # `docker volume ls` print; $STUB_DIR/pairing, the agent's pending Telegram
 # pairing requests.
+#
+# Backups: Docker volumes are folders under $STUB_DIR/vol/<name>, archived and
+# filled by the `tar` containers kb runs; pg_dump prints $STUB_DIR/db (or a
+# fixed dump) and pg_restore stores what it reads in $STUB_DIR/restored-db.
+# $STUB_DIR/facts overrides the brain's "pages clients managed" answer.
 
 set -Eeuo pipefail
 
@@ -25,17 +30,33 @@ record_env() {
   } >> "$STUB_DIR/docker-env.log"
 }
 
+vol_of() { # the volume name in "-v <name>:/data[:ro]"
+  local a
+  for a in "$@"; do [[ "$a" == *:/data* ]] && { printf '%s' "${a%%:/data*}"; return; }; done
+}
+
 case "${1:-}" in
   info) exit 0 ;;
+  pause|unpause) exit 0 ;;
   version) echo 27.3.1 ;;
   ps) [[ -f "$STUB_DIR/ps" ]] && cat "$STUB_DIR/ps"; exit 0 ;;
-  volume) [[ -f "$STUB_DIR/volumes" ]] && cat "$STUB_DIR/volumes"; exit 0 ;;
+  volume)
+    case "${2:-}" in
+      ls) [[ -f "$STUB_DIR/volumes" ]] && cat "$STUB_DIR/volumes"; exit 0 ;;
+      inspect) [[ -d "$STUB_DIR/vol/${*: -1}" ]] ;;
+      create) mkdir -p "$STUB_DIR/vol/${*: -1}" ;;
+      rm) rm -rf "${STUB_DIR:?}/vol/${*: -1}" ;;
+    esac
+    exit $?
+    ;;
   inspect)
     if [[ "$*" == *Health* ]]; then echo healthy; else echo "${STUB_RUNNING:-true}"; fi
     ;;
   run)
     record_env "$@"
     case "$*" in
+      *"--entrypoint tar"*" -cf - ."*) tar -C "$STUB_DIR/vol/$(vol_of "$@")" -cf - . ; exit $? ;;
+      *"--entrypoint tar"*" -xpf -"*) mkdir -p "$STUB_DIR/vol/$(vol_of "$@")"; tar -C "$STUB_DIR/vol/$(vol_of "$@")" -xpf - ; exit $? ;;
       *"init --mcp-only"*) echo '{"status":"success","mode":"thin-client","oauth_secret_in_config":false}' ;;
       *) echo '[]' ;;
     esac
@@ -44,6 +65,12 @@ case "${1:-}" in
     if [[ "$*" == *"version --short"* ]]; then echo 2.30.3; exit 0; fi
     record_env "$@"
     case "$*" in
+      *"pg_dump"*) if [[ -f "$STUB_DIR/db" ]]; then cat "$STUB_DIR/db"; else printf 'PGDMP stub dump\n'; fi; exit 0 ;;
+      *"pg_restore"*) cat > "$STUB_DIR/restored-db"; exit 0 ;;
+      *'page_count // 0'*)
+        if [[ -f "$STUB_DIR/facts" ]]; then cat "$STUB_DIR/facts"; elif [[ "$*" == *"writer status"* ]]; then printf '12 3 true'; else printf '12 3'; fi
+        exit 0
+        ;;
       *"auth register-client"*)
         # The format Gbrain pins byte for byte; the secret is a test value.
         n="$(printf '%s' "$*" | sed -E 's/.*auth register-client ([a-z0-9-]+).*/\1/')"

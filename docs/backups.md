@@ -1,0 +1,84 @@
+# Backups and restore
+
+Your pages already live in your knowledge repository on GitHub, but a brain is
+more than its pages: the database holds the embeddings, the links and facts the
+dream cycle extracted (paid for in API calls), every client's registration and
+the persistence state; the agent's volume holds its configuration, its exec
+policy and its pairing. `kb backup` puts all of it in one file.
+
+## Take one
+
+```sh
+./kb backup                       # to ~/Library/Application Support/KataBrain/katabrain/backups
+./kb backup --to /Volumes/Backup  # or anywhere else, remembered from then on
+./kb backup schedule 03:30        # every night (launchd on macOS, a systemd timer on Linux)
+./kb backup list
+```
+
+Each backup is a single `.kbbackup` file with:
+
+- the database, dumped live with `pg_dump` (transactional, so consistent);
+- the brain's volume (its knowledge checkout, including any commit not yet
+  pushed) and the agent's volume, each archived while its container is paused
+  for a moment, so nothing is caught mid-write;
+- the settings and the secrets: API keys, tokens, the database password, the
+  agent's credentials.
+
+The file is encrypted (AES-256, the key derived from a passphrase with
+PBKDF2, 600,000 rounds), so it can go to a synced folder or another disk. The
+14 newest backups are kept (`KATABRAIN_BACKUP_KEEP` in the settings changes
+that). `./kb status` and the morning summary say when the last one ran, and an
+alert fires when two days pass without one.
+
+## Keep the passphrase
+
+The first backup creates the recovery passphrase and keeps it in your keychain
+(or keyring). On this machine you never type it. **To restore on another
+machine you need it**, so put it in your password manager now:
+
+```sh
+./kb backup key
+```
+
+It is never rotated: every backup already written needs it. It is not inside
+the backups either, since it opens them.
+
+## Prove a backup restores
+
+```sh
+./kb restore --test /path/to/katabrain-katabrain-20260131T033000Z.kbbackup
+```
+
+This restores the file into a throwaway brain beside yours, with its own
+database and port, no autopilot and a GitHub token that cannot push, then
+checks that it starts and holds the same number of pages and clients, and that
+managed persistence survived. Then it removes the throwaway brain. Your brain
+is not touched. Run it after the first backup, and now and then.
+
+## Restore
+
+```sh
+./kb restore /path/to/backup.kbbackup
+./kb up
+```
+
+This replaces everything the instance holds now with the backup's content. It
+asks first, and it takes a backup of the current state before replacing
+anything, so a restore can itself be undone.
+
+Secrets: the ones tied to the restored data (the agent's brain credential) are
+put back; the others keep their current value when there is one (a key you
+rotated after the backup stays rotated) and are restored where missing.
+
+A backup restores onto the same or a newer Gbrain release (the brain migrates
+it on start), never onto an older one: `kb restore` refuses, and asks you to
+update the checkout first.
+
+### On a new machine
+
+1. Install Docker and clone this repository.
+2. `./kb restore /path/to/backup.kbbackup`; it asks for the recovery
+   passphrase, then restores the settings, the secrets and the data.
+3. `./kb up`.
+4. Terminals are not part of a backup: run `./kb client add claude-code` (and
+   the others) again, and `./kb client revoke` the old machine's.
