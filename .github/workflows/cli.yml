@@ -51,6 +51,9 @@ jobs:
       - name: kb with the agent
         run: tests/kb/agent.sh
 
+      - name: kb notify
+        run: tests/kb/notify.sh
+
       - name: compose.yaml
         run: tests/kb/compose.sh
 

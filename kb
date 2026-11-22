@@ -22,6 +22,8 @@ source "$KB_ROOT/lib/brain.sh"
 source "$KB_ROOT/lib/client.sh"
 # shellcheck source=lib/agent.sh
 source "$KB_ROOT/lib/agent.sh"
+# shellcheck source=lib/notify.sh
+source "$KB_ROOT/lib/notify.sh"
 
 kb_help() {
   cat <<EOF
@@ -30,6 +32,7 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb setup                    check this machine, store your keys (--brain-only: no agent)
   ./kb up                       build if needed, start, activate persistence, onboard the agent
   ./kb agent pair               let your Telegram account talk to the agent
+  ./kb notify schedule [HH:MM]  a morning summary and alerts in Telegram, from this machine
   ./kb client add <terminal>    claude-code, codex or copilot: its own credential and the memory skill
   ./kb client list              the terminals with access, as the brain sees them
   ./kb client revoke <name>     cut one terminal off; the others keep working
@@ -56,6 +59,7 @@ main() {
     open) kb_cmd_open "$@" ;;
     client) kb_cmd_client "$@" ;;
     agent) kb_cmd_agent "$@" ;;
+    notify) kb_cmd_notify "$@" ;;
     secrets) kb_cmd_secrets "$@" ;;
     compose) kb_cmd_compose "$@" ;;
     help|-h|--help) kb_help ;;

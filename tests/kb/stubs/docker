@@ -61,13 +61,23 @@ case "${1:-}" in
       *"auth clients"*)
         [[ -f "$STUB_DIR/registered" ]] && sed 's/$/ active/' "$STUB_DIR/registered"
         ;;
+      *"gbrain health --json"*)
+        if [[ -f "$STUB_DIR/brain-facts" ]]; then cat "$STUB_DIR/brain-facts"; else
+          printf '%s\n' pages=12 embedded=100 score=60 maintenance=ok maintenance_at=2026-01-31T05:00:00.000Z \
+            "maintenance_message=Brain-wide maintenance completed a pass." wedged=false persistence=true parked=0
+        fi
+        ;;
       *"writer status"*) echo true ;;
-      *"gbrain-selfcheck"*) echo "[gbrain-selfcheck] OK: stub" ;;
+      *"gbrain-selfcheck"*)
+        if [[ -f "$STUB_DIR/brain-selfcheck" ]]; then cat "$STUB_DIR/brain-selfcheck"; else echo "[gbrain-selfcheck] OK: stub"; fi
+        ;;
       *"katabrain-agent-finish"*)
         echo "[agent-finish] thin client reaches the brain"
         echo "[agent-finish] every session now loads hooks/katabrain/MEMORY-CONTRACT.md"
         ;;
-      *"agent-selfcheck"*) echo "[agent-selfcheck] OK: stub" ;;
+      *"agent-selfcheck"*)
+        if [[ -f "$STUB_DIR/agent-selfcheck" ]]; then cat "$STUB_DIR/agent-selfcheck"; else echo "[agent-selfcheck] OK: stub"; fi
+        ;;
       *"katabrain-agent-pair list"*) [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
       *"katabrain-agent-pair approve"*) echo "${@: -1}" >> "$STUB_DIR/approved" ;;
     esac

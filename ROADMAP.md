@@ -101,7 +101,11 @@ minutes.
    `kb up` onboards AlphaClaw through the API its wizard calls (no browser
    step), and `kb agent pair` approves the owner's Telegram account from the
    terminal. The agent reaches the brain through a loopback relay; its
-   workspace repository has a token of its own.
+   workspace repository has a token of its own. `kb notify` sends the morning
+   summary and alerts (dream cycle, self-checks, parked pushes, expiring GitHub
+   tokens) from a launchd or systemd job on the host. The non-root
+   investigation is [ADR 0001](docs/adr/0001-agent-privileges.md): feasible
+   with a root entrypoint that drops to an `agent` user, not adopted yet.
 5. **Client layer and integration.** The client image on GHCR and the
    existing-OpenClaw guide.
 6. **Operations.** Backup and restore (with `kb restore --test`), `kb update`

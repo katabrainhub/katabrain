@@ -149,6 +149,11 @@ kb_cmd_status() {
       fi
       kb_compose exec -T agent agent-selfcheck 2>/dev/null | grep -E 'DEGRADED|OK:' | sed 's/^\[[a-z-]*\] /  /' || true
     fi
+    if kb_notify_scheduled; then
+      ok "morning summary and alerts scheduled (./kb notify unschedule stops them)"
+    elif [[ -n "${KATABRAIN_TELEGRAM_CHAT_ID:-}" ]]; then
+      warn "no morning summary or alerts yet: ./kb notify schedule"
+    fi
   fi
 
   step "Clients"
