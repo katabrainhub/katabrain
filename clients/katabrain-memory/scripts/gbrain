@@ -11,8 +11,9 @@
 #
 # Configuration: client.conf next to this script names the client directory
 # (KATABRAIN_CLIENT_DIR, overridable from the environment), whose client.env
-# kb wrote. The secret is never on disk and never on a command line: docker
-# receives it by variable name only.
+# kb wrote. The secret comes from the store kb recorded there (the macOS
+# keychain, a Linux keyring, or a file only you can read) and is never on a
+# command line: docker receives it by variable name only.
 
 set -Eeuo pipefail
 
@@ -27,7 +28,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 read_conf() {
   local file="$1" line key k allowed
   shift
-  [[ -f "$file" ]] || fail "missing $file; rerun ./kb client add"
+  [[ -f "$file" ]] || fail "missing $file; rerun ./kb client add for this terminal"
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "$line" || "$line" == \#* ]] && continue
     key="${line%%=*}"
@@ -41,30 +42,50 @@ read_conf() {
 KATABRAIN_CLIENT_DIR="${KATABRAIN_CLIENT_DIR:-}"
 read_conf "$script_dir/client.conf" KATABRAIN_CLIENT_DIR
 client_dir="$KATABRAIN_CLIENT_DIR"
-KATABRAIN_CLIENT_NAME="" KATABRAIN_CLIENT_ID="" KATABRAIN_BRAIN_URL="" KATABRAIN_BRAIN_CONTAINER=""
-KATABRAIN_CLIENT_IMAGE="" KATABRAIN_KEYCHAIN_SERVICE="" KATABRAIN_DOCKER=""
-read_conf "$client_dir/client.env" KATABRAIN_CLIENT_NAME KATABRAIN_CLIENT_ID KATABRAIN_BRAIN_URL \
-  KATABRAIN_BRAIN_CONTAINER KATABRAIN_CLIENT_IMAGE KATABRAIN_KEYCHAIN_SERVICE KATABRAIN_DOCKER
+KATABRAIN_CLIENT_NAME="" KATABRAIN_CLIENT_TARGET="" KATABRAIN_CLIENT_ID=""
+KATABRAIN_BRAIN_URL="" KATABRAIN_BRAIN_CONTAINER="" KATABRAIN_CLIENT_IMAGE="" KATABRAIN_DOCKER=""
+KATABRAIN_KEYSTORE="" KATABRAIN_SECRET_SERVICE="" KATABRAIN_SECRET_FILE_DIR=""
+read_conf "$client_dir/client.env" KATABRAIN_CLIENT_NAME KATABRAIN_CLIENT_TARGET KATABRAIN_CLIENT_ID \
+  KATABRAIN_SKILL_DIR KATABRAIN_BRAIN_URL KATABRAIN_BRAIN_CONTAINER KATABRAIN_CLIENT_IMAGE KATABRAIN_DOCKER \
+  KATABRAIN_KEYSTORE KATABRAIN_SECRET_SERVICE KATABRAIN_SECRET_FILE_DIR
 
 [[ "$KATABRAIN_CLIENT_NAME" =~ ^[a-z][a-z0-9-]{0,63}$ ]] || fail "invalid client name"
+readd="./kb client add ${KATABRAIN_CLIENT_TARGET:-<terminal>}"
 [[ "$KATABRAIN_CLIENT_ID" =~ ^gbrain_cl_[0-9a-f]+$ ]] || fail "stored client ID has an invalid shape"
 [[ "$KATABRAIN_BRAIN_URL" =~ ^(https://[^/]+|http://(localhost|127\.0\.0\.1)(:[0-9]+)?)$ ]] ||
   fail "brain URL must be https://<host> or http://localhost[:port] (Gbrain's OAuth issuer rule)"
 [[ -z "$KATABRAIN_BRAIN_CONTAINER" || "$KATABRAIN_BRAIN_CONTAINER" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] ||
   fail "invalid brain container name"
 [[ "$KATABRAIN_CLIENT_IMAGE" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+$ ]] || fail "invalid client image"
-[[ "$KATABRAIN_KEYCHAIN_SERVICE" =~ ^com\.katabrain\.[a-z0-9.-]+$ ]] || fail "invalid keychain service"
+[[ "$KATABRAIN_SECRET_SERVICE" =~ ^com\.katabrain\.[a-z0-9.-]+$ ]] || fail "invalid secret service name"
 docker_bin="$KATABRAIN_DOCKER"
 [[ -x "$docker_bin" ]] || docker_bin="$(command -v docker || true)"
 [[ -n "$docker_bin" && -x "$docker_bin" ]] || fail "Docker is not available"
-# Docker Desktop's credential helpers live next to its CLI.
-PATH="$(dirname "$docker_bin"):$PATH"
+# Docker Desktop's credential helpers live next to its CLI; appended, so
+# nothing there can shadow another program.
+PATH="$PATH:$(dirname "$docker_bin")"
 
-security_bin="${KATABRAIN_SECURITY_BIN:-/usr/bin/security}"
-GBRAIN_REMOTE_CLIENT_SECRET="$(
-  "$security_bin" find-generic-password -s "$KATABRAIN_KEYCHAIN_SERVICE" -a "$KATABRAIN_CLIENT_NAME" -w 2>/dev/null
-)" || fail "keychain credential unavailable; approve the keychain prompt (Always Allow), or rerun ./kb client add"
-[[ -n "$GBRAIN_REMOTE_CLIENT_SECRET" ]] || fail "keychain credential is empty"
+case "$KATABRAIN_KEYSTORE" in
+  keychain)
+    GBRAIN_REMOTE_CLIENT_SECRET="$(
+      "${KATABRAIN_SECURITY_BIN:-/usr/bin/security}" find-generic-password \
+        -s "$KATABRAIN_SECRET_SERVICE" -a "$KATABRAIN_CLIENT_NAME" -w 2>/dev/null
+    )" || fail "keychain credential unavailable; approve the keychain prompt (Always Allow), or revoke and rerun $readd"
+    ;;
+  libsecret)
+    GBRAIN_REMOTE_CLIENT_SECRET="$(
+      "${KATABRAIN_SECRET_TOOL_BIN:-secret-tool}" lookup \
+        service "$KATABRAIN_SECRET_SERVICE" account "$KATABRAIN_CLIENT_NAME" 2>/dev/null
+    )" || fail "keyring credential unavailable; unlock your keyring, or revoke and rerun $readd"
+    ;;
+  file)
+    secret_file="$KATABRAIN_SECRET_FILE_DIR/$KATABRAIN_SECRET_SERVICE/$KATABRAIN_CLIENT_NAME"
+    [[ -f "$secret_file" ]] || fail "credential file missing; revoke and rerun $readd"
+    GBRAIN_REMOTE_CLIENT_SECRET="$(<"$secret_file")"
+    ;;
+  *) fail "unknown secret store '$KATABRAIN_KEYSTORE'; revoke and rerun $readd" ;;
+esac
+[[ -n "$GBRAIN_REMOTE_CLIENT_SECRET" ]] || fail "the stored credential is empty"
 export GBRAIN_REMOTE_CLIENT_SECRET
 
 network=()

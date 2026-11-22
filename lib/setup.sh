@@ -17,18 +17,28 @@ kb_cmd_setup() {
     die "the Telegram agent arrives in milestone 4; for now run: ./kb setup --brain-only"
 
   step "Checking this machine"
-  [[ "$(uname -s)" == Darwin || -n "${KATABRAIN_SECURITY_BIN:-}" ]] ||
-    die "kb supports macOS for now; Linux arrives in milestone 3"
+  case "$(uname -s)" in
+    Darwin|Linux) ;;
+    *) die "kb runs on macOS and Linux" ;;
+  esac
+  local tool
+  for tool in curl openssl; do
+    command -v "$tool" >/dev/null || die "$tool is missing; install it and rerun"
+  done
   kb_require_docker
   ok "Docker $("$KB_DOCKER" version --format '{{.Server.Version}}' 2>/dev/null) with Compose $("$KB_DOCKER" compose version --short)"
-  kb_require_secret_store
-  command -v openssl >/dev/null || die "openssl is missing"
-  ok "keychain available"
   kb_guard_foreign_project
 
   mkdir -p "$KB_CONFIG_DIR"
   chmod 0700 "$KB_CONFIG_DIR"
+  # A rerun keeps the recorded choices, the secret store first among them.
   kb_read_env_file "$KB_SETTINGS" "${KB_SETTING_KEYS[@]}" || true
+  kb_require_secret_store
+  ok "secrets go to $(kb_secret_store_name)"
+  if [[ "$KB_SECRET_STORE" == file ]]; then
+    warn "no desktop keyring is reachable here, so secrets are kept in files readable only by you"
+    warn "(like SSH keys). On a desktop, run setup in a graphical session to use the keyring."
+  fi
 
   step "Knowledge repository"
   say "Your brain keeps its pages as Markdown in a private GitHub repository. Create"
@@ -45,7 +55,7 @@ kb_cmd_setup() {
   KATABRAIN_KNOWLEDGE_REPO="$repo" KATABRAIN_KNOWLEDGE_BRANCH="$branch"
 
   step "Keys"
-  say "Each key is checked with its provider and kept in your login keychain, never in a file."
+  say "Each key is checked with its provider and kept in $(kb_secret_store_name)."
   say "  GitHub token: a fine-grained token for that one repository, with Contents: Read and write."
   say "  OpenAI and Anthropic: API keys from platform.openai.com and console.anthropic.com."
   local name value mode

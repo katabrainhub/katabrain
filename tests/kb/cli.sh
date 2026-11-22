@@ -21,14 +21,19 @@ readonly PAT="github_pat_TESTONLY0000000000000000000000"
 readonly OPENAI="sk-proj-TESTONLY000000000000000000"
 readonly ANTHROPIC="sk-ant-api03-TESTONLY000000000000000"
 
+# kb with every external program stubbed. The keychain store is chosen
+# explicitly so the same checks run on Linux CI and on a Mac.
 kb() {
   env NO_COLOR=1 \
     KATABRAIN_INSTANCE=kbtest \
     KATABRAIN_CONFIG_DIR="$work/config" \
+    KATABRAIN_KEYSTORE=keychain \
     KATABRAIN_SECURITY_BIN="$stubs/security" \
     KATABRAIN_CURL_BIN="$stubs/curl" \
     KATABRAIN_DOCKER_BIN="$stubs/docker" \
-    KATABRAIN_CLAUDE_SKILLS_DIR="$work/skills" \
+    KATABRAIN_CLAUDE_SKILLS_DIR="$work/skills/claude" \
+    KATABRAIN_CODEX_SKILLS_DIR="$work/skills/agents" \
+    KATABRAIN_COPILOT_SKILLS_DIR="$work/skills/copilot" \
     KATABRAIN_PORT=3999 \
     "$root/kb" "$@"
 }
@@ -86,14 +91,14 @@ ok "rerunning setup keeps every stored value"
 
 # A token whose owner cannot push is refused before anything is stored.
 rm -rf "$work/config2"
-out="$(printf '%s\n' you/no-push main "$PAT" | env KATABRAIN_CONFIG_DIR="$work/config2" NO_COLOR=1 \
+out="$(printf '%s\n' you/no-push main "$PAT" | env KATABRAIN_CONFIG_DIR="$work/config2" NO_COLOR=1 KATABRAIN_KEYSTORE=keychain \
   KATABRAIN_INSTANCE=kbtest2 KATABRAIN_SECURITY_BIN="$stubs/security" KATABRAIN_CURL_BIN="$stubs/curl" \
   KATABRAIN_DOCKER_BIN="$stubs/docker" "$root/kb" setup --brain-only 2>&1)" && die "setup accepted a token that cannot push"
 grep -q 'cannot push to you/no-push' <<<"$out" || die "the push problem was not explained: $out"
 ok "a token that cannot push is refused, with the reason"
 
 # End of input during a prompt cancels instead of looping.
-out="$(printf '%s\n' you/empty main | env KATABRAIN_CONFIG_DIR="$work/config3" NO_COLOR=1 \
+out="$(printf '%s\n' you/empty main | env KATABRAIN_CONFIG_DIR="$work/config3" NO_COLOR=1 KATABRAIN_KEYSTORE=keychain \
   KATABRAIN_INSTANCE=kbtest3 KATABRAIN_SECURITY_BIN="$stubs/security" KATABRAIN_CURL_BIN="$stubs/curl" \
   KATABRAIN_DOCKER_BIN="$stubs/docker" "$root/kb" setup --brain-only 2>&1)" && die "setup succeeded without keys"
 grep -q 'setup cancelled' <<<"$out" || die "end of input was not handled: $out"
@@ -127,22 +132,26 @@ ok "a project or volume of the same name that kb did not create is refused"
 
 # --- the client launcher ----------------------------------------------------------
 
-client_dir="$work/config/clients/claude-code"
-skill="$work/skills/katabrain-memory"
+client_dir="$work/config/clients/fixture"
+skill="$work/fixture-skill/katabrain-memory"
 mkdir -p "$client_dir" "$skill/scripts"
 cp "$root/clients/katabrain-memory/scripts/gbrain" "$skill/scripts/gbrain"
 printf 'KATABRAIN_CLIENT_DIR=%s\n' "$client_dir" > "$skill/scripts/client.conf"
 cat > "$client_dir/client.env" <<EOF
-KATABRAIN_CLIENT_NAME=claude-code
+KATABRAIN_CLIENT_NAME=fixture
+KATABRAIN_CLIENT_TARGET=claude-code
 KATABRAIN_CLIENT_ID=gbrain_cl_beef
+KATABRAIN_SKILL_DIR=$skill
 KATABRAIN_BRAIN_URL=http://localhost:3999
 KATABRAIN_BRAIN_CONTAINER=kbtest-gbrain-1
 KATABRAIN_CLIENT_IMAGE=katabrain-local/gbrain:0.0.0
-KATABRAIN_KEYCHAIN_SERVICE=com.katabrain.kbtest.clients
+KATABRAIN_KEYSTORE=keychain
+KATABRAIN_SECRET_SERVICE=com.katabrain.kbtest.clients
+KATABRAIN_SECRET_FILE_DIR=$work/config/secrets
 KATABRAIN_DOCKER=$stubs/docker
 EOF
 readonly CLIENT_SECRET="client-secret-TESTONLY-1234567890"
-printf '%s' "$CLIENT_SECRET" > "$STUB_DIR/keychain/com.katabrain.kbtest.clients__claude-code"
+printf '%s' "$CLIENT_SECRET" > "$STUB_DIR/keychain/com.katabrain.kbtest.clients__fixture"
 
 : > "$STUB_DIR/docker-env.log"
 KATABRAIN_SECURITY_BIN="$stubs/security" "$skill/scripts/gbrain" search "hello world" --json >/dev/null ||
@@ -163,5 +172,86 @@ grep -q 'start it with ./kb up' <<<"$out" || die "a stopped brain was not explai
 sed -i.bak 's/^KATABRAIN_CLIENT_ID=.*/KATABRAIN_CLIENT_ID=gbrain_cl_beef; touch pwned/' "$client_dir/client.env"
 out="$(KATABRAIN_SECURITY_BIN="$stubs/security" "$skill/scripts/gbrain" search x 2>&1)" && die "a tampered client.env was accepted"
 ok "the launcher explains a stopped brain and refuses a tampered client file"
+
+# --- clients: one credential per terminal, and revocation -------------------------
+
+rm -rf "$work/config/clients/fixture"
+for target in claude-code codex copilot; do
+  out="$(kb client add "$target" 2>&1)" || die "client add $target failed: $out"
+done
+for pair in claude-code:claude codex:agents copilot:copilot; do
+  target="${pair%%:*}" dir="$work/skills/${pair#*:}/katabrain-memory"
+  [[ -x "$dir/scripts/gbrain" ]] || die "$target: launcher not installed in $dir"
+  grep -Fq "\"$dir/scripts/gbrain\"" "$dir/SKILL.md" || die "$target: SKILL.md does not call its own launcher"
+  if grep -q '{{' "$dir/SKILL.md"; then die "$target: SKILL.md has an unrendered placeholder"; fi
+  grep -qx "client=$target instance=kbtest" "$dir/.katabrain" || die "$target: skill not marked as $target's"
+  grep -qx "KATABRAIN_CLIENT_TARGET=$target" "$work/config/clients/$target/client.env" || die "$target: target not recorded"
+  [[ "$(cat "$STUB_DIR/keychain/com.katabrain.kbtest.clients__$target")" == "client-secret-TESTONLY-$target" ]] ||
+    die "$target: its secret is not in the store"
+done
+assert_no_secret_in_argv client-secret-TESTONLY-claude-code client-secret-TESTONLY-codex client-secret-TESTONLY-copilot
+ok "Claude Code, Codex and Copilot each get their own client, secret and skill, in their own folder"
+
+out="$(kb client add codex 2>&1)" && die "a second codex client was accepted"
+grep -q 'already exists' <<<"$out" || die "duplicate client not explained: $out"
+out="$(kb client add codex --name codex-work 2>&1)" && die "a second client took over another client's skill"
+grep -q 'belongs to another KataBrain client' <<<"$out" || die "skill ownership not explained: $out"
+ok "a client never takes over another client's skill"
+
+out="$(kb client list 2>&1)"
+for target in claude-code codex copilot; do
+  grep -q "^  $target  (.*, active)" <<<"$out" || die "list does not show $target as active: $out"
+done
+ok "client list shows each terminal and what the brain says about it"
+
+out="$(kb client revoke codex 2>&1)" || die "revoke failed: $out"
+[[ ! -e "$work/skills/agents/katabrain-memory" ]] || die "the revoked client's skill was left installed"
+[[ ! -e "$STUB_DIR/keychain/com.katabrain.kbtest.clients__codex" ]] || die "the revoked client's secret was left in the store"
+[[ ! -e "$work/config/clients/codex" ]] || die "the revoked client's directory was left"
+grep -q 'auth revoke-client gbrain_cl_' "$STUB_DIR/argv.log" || die "the brain was not asked to revoke the client"
+[[ -x "$work/skills/claude/katabrain-memory/scripts/gbrain" && -x "$work/skills/copilot/katabrain-memory/scripts/gbrain" ]] ||
+  die "revoking codex touched another client"
+if grep -q '^  codex  ' <<<"$(kb client list 2>&1)"; then die "a revoked client is still listed"; fi
+ok "revoke cuts the client off in the brain first, then removes its secret and skill, and only its own"
+
+# --- other secret stores ------------------------------------------------------------
+
+answers() { printf '%s\n' you/knowledge main "$PAT" "$OPENAI" "$ANTHROPIC"; }
+
+# file: a server without a keyring. Every secret in its own 0600 file.
+out="$(answers | env KATABRAIN_INSTANCE=kbfile KATABRAIN_CONFIG_DIR="$work/config-file" NO_COLOR=1 \
+  KATABRAIN_KEYSTORE=file KATABRAIN_CURL_BIN="$stubs/curl" KATABRAIN_DOCKER_BIN="$stubs/docker" KATABRAIN_PORT=3998 \
+  "$root/kb" setup --brain-only 2>&1)" || die "setup with the file store failed: $out"
+grep -q 'secrets are kept in files readable only by you' <<<"$out" || die "the file store was not explained: $out"
+secret_dir="$work/config-file/secrets/com.katabrain.kbfile"
+[[ "$(cat "$secret_dir/openai-api-key")" == "$OPENAI" ]] || die "file store: key not stored"
+perms="$(ls -l "$secret_dir/openai-api-key" | cut -c1-10)$(ls -ld "$secret_dir" | cut -c1-10)"
+[[ "$perms" == "-rw-------drwx------" ]] || die "file store permissions are $perms"
+grep -qx 'KATABRAIN_KEYSTORE=file' "$work/config-file/settings.env" || die "the store choice was not recorded"
+ok "without a keyring, secrets go to files only you can read, and the choice is recorded"
+
+# libsecret: a Linux desktop. Values reach secret-tool on stdin only.
+: > "$STUB_DIR/argv.log"
+out="$(answers | env KATABRAIN_INSTANCE=kblib KATABRAIN_CONFIG_DIR="$work/config-lib" NO_COLOR=1 \
+  KATABRAIN_KEYSTORE=libsecret KATABRAIN_SECRET_TOOL_BIN="$stubs/secret-tool" KATABRAIN_CURL_BIN="$stubs/curl" \
+  KATABRAIN_DOCKER_BIN="$stubs/docker" KATABRAIN_PORT=3997 "$root/kb" setup --brain-only 2>&1)" ||
+  die "setup with libsecret failed: $out"
+[[ "$(cat "$STUB_DIR/keyring/com.katabrain.kblib__anthropic-api-key")" == "$ANTHROPIC" ]] || die "libsecret: key not stored"
+grep -Fqx 'secret-tool store --label=KataBrain (kblib) github-pat service com.katabrain.kblib account github-pat' "$STUB_DIR/argv.log" ||
+  die "libsecret: unexpected secret-tool call: $(grep '^secret-tool store' "$STUB_DIR/argv.log" | head -1)"
+assert_no_secret_in_argv
+ok "on a Linux desktop, secrets go to the keyring through secret-tool's stdin"
+
+if [[ "$(uname -s)" == Linux ]]; then
+  out="$(answers | env KATABRAIN_INSTANCE=kbauto KATABRAIN_CONFIG_DIR="$work/config-auto" NO_COLOR=1 \
+    KATABRAIN_SECRET_TOOL_BIN="$stubs/secret-tool" KATABRAIN_CURL_BIN="$stubs/curl" KATABRAIN_DOCKER_BIN="$stubs/docker" \
+    KATABRAIN_PORT=3996 "$root/kb" setup --brain-only 2>&1)" || die "auto store setup failed: $out"
+  grep -qx 'KATABRAIN_KEYSTORE=libsecret' "$work/config-auto/settings.env" || die "a working keyring was not chosen"
+  out="$(answers | env STUB_NO_KEYRING=1 KATABRAIN_INSTANCE=kbauto2 KATABRAIN_CONFIG_DIR="$work/config-auto2" NO_COLOR=1 \
+    KATABRAIN_SECRET_TOOL_BIN="$stubs/secret-tool" KATABRAIN_CURL_BIN="$stubs/curl" KATABRAIN_DOCKER_BIN="$stubs/docker" \
+    KATABRAIN_PORT=3995 "$root/kb" setup --brain-only 2>&1)" || die "no-keyring setup failed: $out"
+  grep -qx 'KATABRAIN_KEYSTORE=file' "$work/config-auto2/settings.env" || die "an unreachable keyring was not detected"
+  ok "on Linux, kb picks the keyring when one answers and files when none does"
+fi
 
 echo "all kb checks passed"

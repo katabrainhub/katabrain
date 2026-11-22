@@ -20,9 +20,11 @@ fi
 ok "the launcher parses and carries no version of its own"
 
 head -4 "$dir/SKILL.md" | grep -qx 'name: katabrain-memory' || die "the skill must be named katabrain-memory"
-grep -Fq '"$HOME/.claude/skills/katabrain-memory/scripts/gbrain"' "$dir/SKILL.md" ||
-  die "SKILL.md must call the launcher where kb client add installs it"
-grep -Fq '$HOME/.claude/skills' "$root/lib/client.sh" || die "kb no longer installs into ~/.claude/skills"
-ok "the skill calls the launcher where kb installs it"
+grep -Fq '"{{LAUNCHER}}"' "$dir/SKILL.md" ||
+  die "SKILL.md must call {{LAUNCHER}}, which kb client add replaces with each copy's own launcher"
+if grep -Eq '\.(claude|agents|copilot)/skills' "$dir/SKILL.md"; then
+  die "SKILL.md names one terminal's folder; it is shared by every terminal"
+fi
+ok "the skill is terminal-neutral and calls the launcher kb writes into each copy"
 
 echo "all static client checks passed"

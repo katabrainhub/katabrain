@@ -5,19 +5,19 @@ description: Retrieve, query, and save personal knowledge in the user's KataBrai
 
 # KataBrain Memory
 
-Use the launcher in this skill's `scripts/` directory. For Claude Code that is:
+Use the launcher in this skill's `scripts/` directory:
 
 ```bash
-"$HOME/.claude/skills/katabrain-memory/scripts/gbrain"
+"{{LAUNCHER}}"
 ```
 
 It runs the brain's own Gbrain release as a thin client (in Docker), with this
-terminal's profile and its OAuth client secret from the macOS Keychain. Never
-invoke an unscoped `gbrain` binary, inspect the Keychain item, print
-authentication environment variables, or configure a local database.
+terminal's profile and its OAuth client secret from the system keychain or
+keyring. Never invoke an unscoped `gbrain` binary, inspect the stored secret,
+print authentication environment variables, or configure a local database.
 
-The launcher may trigger a macOS Keychain prompt on first use; ask the user to
-choose **Allow** or **Always Allow**. Do not claim that the credential is
+On macOS the launcher may trigger a Keychain prompt on first use; ask the user
+to choose **Allow** or **Always Allow**. Do not claim that the credential is
 missing unless the approved call fails. If the launcher says the brain is not
 running, ask the user to run `./kb up` in their KataBrain checkout; if the
 credential is missing, `./kb client add`.
@@ -27,7 +27,7 @@ credential is missing, `./kb client add`.
 Use hybrid query for questions and semantic recall:
 
 ```bash
-launcher="$HOME/.claude/skills/katabrain-memory/scripts/gbrain"
+launcher="{{LAUNCHER}}"
 "$launcher" query "<question>" --json
 ```
 
@@ -43,7 +43,7 @@ ambiguous dates such as "next Friday", state the candidate dates and obtain
 confirmation before writing.
 
 ```bash
-launcher="$HOME/.claude/skills/katabrain-memory/scripts/gbrain"
+launcher="{{LAUNCHER}}"
 "$launcher" capture "<concise, self-contained fact>" --json
 ```
 

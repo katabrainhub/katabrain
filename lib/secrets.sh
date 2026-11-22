@@ -4,51 +4,135 @@
 # each is checked, and how they reach Compose.
 #
 # A secret never goes on a command line, where any process could read it: it
-# is handed to the keychain on stdin, to curl as a header file on stdin, and to
+# is handed to the store on stdin, to curl as a header file on stdin, and to
 # Compose in the environment of that one `docker compose` process.
 
 # --- Store ----------------------------------------------------------------------
 #
-# macOS: the login keychain, through /usr/bin/security. Linux (libsecret)
-# arrives in milestone 3. KATABRAIN_SECURITY_BIN points the tests at a stub.
+# Three stores, chosen once by `kb setup` and recorded in the settings
+# (KATABRAIN_KEYSTORE):
+#
+#   keychain   macOS: the login keychain, through /usr/bin/security.
+#   libsecret  Linux with a desktop keyring (GNOME Keyring, KWallet), through
+#              secret-tool.
+#   file       Linux without one (a server, a VM over SSH): one file per
+#              secret, readable only by you, like an SSH key.
+#
+# KATABRAIN_SECURITY_BIN and KATABRAIN_SECRET_TOOL_BIN point the tests at stubs.
 
 KB_SECURITY_BIN="${KATABRAIN_SECURITY_BIN:-/usr/bin/security}"
+KB_SECRET_TOOL_BIN="${KATABRAIN_SECRET_TOOL_BIN:-secret-tool}"
+KB_SECRET_FILE_DIR="$KB_CONFIG_DIR/secrets"
 KB_KEYCHAIN_SERVICE="com.katabrain.$KB_INSTANCE"
 KB_CLIENT_KEYCHAIN_SERVICE="com.katabrain.$KB_INSTANCE.clients"
+KB_SECRET_STORE=""
+
+# A keyring is usable only if a probe item survives a round trip: secret-tool
+# is often installed where no keyring daemon runs (SSH sessions, servers).
+kb_libsecret_works() {
+  command -v "$KB_SECRET_TOOL_BIN" >/dev/null 2>&1 || return 1
+  local probe="probe-$$-$RANDOM" ok=1
+  printf '%s' "$probe" | "$KB_SECRET_TOOL_BIN" store --label="KataBrain probe" \
+    service com.katabrain.probe account probe >/dev/null 2>&1 || return 1
+  [[ "$("$KB_SECRET_TOOL_BIN" lookup service com.katabrain.probe account probe 2>/dev/null)" == "$probe" ]] && ok=0
+  "$KB_SECRET_TOOL_BIN" clear service com.katabrain.probe account probe >/dev/null 2>&1 || true
+  return "$ok"
+}
+
+kb_detect_secret_store() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    printf 'keychain'
+  elif kb_libsecret_works; then
+    printf 'libsecret'
+  else
+    printf 'file'
+  fi
+}
+
+kb_secret_store_name() {
+  case "$KB_SECRET_STORE" in
+    keychain) printf 'your login keychain' ;;
+    libsecret) printf 'your desktop keyring' ;;
+    file) printf 'files only you can read, in %s' "$KB_SECRET_FILE_DIR" ;;
+  esac
+}
 
 kb_require_secret_store() {
-  if [[ -z "${KATABRAIN_SECURITY_BIN:-}" && "$(uname -s)" != Darwin ]]; then
-    die "kb keeps secrets in the macOS keychain; the Linux secret store arrives in milestone 3"
-  fi
-  [[ -x "$KB_SECURITY_BIN" ]] || die "cannot run $KB_SECURITY_BIN"
+  KB_SECRET_STORE="${KATABRAIN_KEYSTORE:-}"
+  [[ -n "$KB_SECRET_STORE" ]] || KB_SECRET_STORE="$(kb_detect_secret_store)"
+  case "$KB_SECRET_STORE" in
+    keychain) [[ -x "$KB_SECURITY_BIN" ]] || die "cannot run $KB_SECURITY_BIN" ;;
+    libsecret)
+      command -v "$KB_SECRET_TOOL_BIN" >/dev/null 2>&1 ||
+        die "secret-tool is missing; install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora)"
+      ;;
+    file) ;;
+    *) die "KATABRAIN_KEYSTORE must be keychain, libsecret or file" ;;
+  esac
+  export KATABRAIN_KEYSTORE="$KB_SECRET_STORE"
 }
+
+kb_secret_file() { printf '%s/%s/%s' "$KB_SECRET_FILE_DIR" "$1" "$2"; }
 
 # store_get <service> <account>: prints the value; fails if there is none.
 store_get() {
-  "$KB_SECURITY_BIN" find-generic-password -s "$1" -a "$2" -w 2>/dev/null
+  case "$KB_SECRET_STORE" in
+    keychain) "$KB_SECURITY_BIN" find-generic-password -s "$1" -a "$2" -w 2>/dev/null ;;
+    libsecret) "$KB_SECRET_TOOL_BIN" lookup service "$1" account "$2" 2>/dev/null ;;
+    file) local f; f="$(kb_secret_file "$1" "$2")"; [[ -f "$f" ]] && cat "$f" ;;
+  esac
 }
 
 store_has() {
-  "$KB_SECURITY_BIN" find-generic-password -s "$1" -a "$2" >/dev/null 2>&1
+  case "$KB_SECRET_STORE" in
+    keychain) "$KB_SECURITY_BIN" find-generic-password -s "$1" -a "$2" >/dev/null 2>&1 ;;
+    *) [[ -n "$(store_get "$1" "$2")" ]] ;;
+  esac
 }
 
 # store_set <service> <account> <label> <value>
 #
-# `security -i` reads its command from stdin, and printf is a shell builtin, so
-# the value is in no process's arguments. Values are restricted to characters
-# that need no quoting there; every secret kb stores fits.
+# printf is a shell builtin, so in every store the value is in no process's
+# arguments: `security -i` and secret-tool read it from stdin. Values are
+# restricted to characters that need no quoting inside `security -i`; every
+# secret kb stores fits.
 store_set() {
   local service="$1" account="$2" label="$3" value="$4"
   [[ "$value" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || die "refusing to store a $account with unexpected characters"
-  printf 'add-generic-password -U -s "%s" -a "%s" -l "%s" -w "%s"\n' \
-    "$service" "$account" "$label" "$value" | "$KB_SECURITY_BIN" -i >/dev/null 2>&1 || true
-  # `security -i` exits 0 even when the command inside it fails.
+  case "$KB_SECRET_STORE" in
+    keychain)
+      printf 'add-generic-password -U -s "%s" -a "%s" -l "%s" -w "%s"\n' \
+        "$service" "$account" "$label" "$value" | "$KB_SECURITY_BIN" -i >/dev/null 2>&1 || true
+      ;;
+    libsecret)
+      printf '%s' "$value" | "$KB_SECRET_TOOL_BIN" store --label="$label" \
+        service "$service" account "$account" >/dev/null 2>&1 || true
+      ;;
+    file)
+      local f tmp
+      f="$(kb_secret_file "$service" "$account")"
+      (
+        umask 077
+        mkdir -p "$(dirname "$f")"
+        chmod 0700 "$KB_SECRET_FILE_DIR" "$(dirname "$f")"
+        tmp="$(mktemp "$(dirname "$f")/.tmp.XXXXXX")"
+        printf '%s' "$value" > "$tmp"
+        mv "$tmp" "$f"
+      )
+      ;;
+  esac
+  # `security -i` exits 0 even when the command inside it fails, so every
+  # store is verified by reading the value back.
   [[ "$(store_get "$service" "$account")" == "$value" ]] ||
-    die "the keychain did not store $account; unlock the login keychain and try again"
+    die "could not store $account in $(kb_secret_store_name); unlock it and try again"
 }
 
 store_delete() {
-  "$KB_SECURITY_BIN" delete-generic-password -s "$1" -a "$2" >/dev/null 2>&1
+  case "$KB_SECRET_STORE" in
+    keychain) "$KB_SECURITY_BIN" delete-generic-password -s "$1" -a "$2" >/dev/null 2>&1 ;;
+    libsecret) "$KB_SECRET_TOOL_BIN" clear service "$1" account "$2" >/dev/null 2>&1 ;;
+    file) rm -f "$(kb_secret_file "$1" "$2")" ;;
+  esac
 }
 
 # --- Catalog ----------------------------------------------------------------------
@@ -194,10 +278,11 @@ kb_export_compose_secrets() {
 
 kb_cmd_secrets() {
   local sub="${1:-list}"
+  kb_load_settings
   kb_require_secret_store
   case "$sub" in
     list)
-      step "Secrets for instance $KB_INSTANCE (keychain service $KB_KEYCHAIN_SERVICE)"
+      step "Secrets for instance $KB_INSTANCE, in $(kb_secret_store_name)"
       local name
       while IFS= read -r name; do
         if secret_has "$name"; then
@@ -227,7 +312,6 @@ kb_rotate_secret() {
       value="$(secret_generate admin-token)"
       ;;
     *)
-      kb_load_settings
       value="$(kb_prompt_secret "$name" required)"
       ;;
   esac

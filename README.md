@@ -6,14 +6,14 @@ on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphacla
 Codex, Copilot CLI) that capture to and recall from the same brain.
 
 > **Status: work in progress.** This repository is being extracted from a
-> deployment that runs in production on one Mac mini. The brain and Claude Code
-> work today on macOS; the Telegram agent, other terminals and Linux follow.
-> See [ROADMAP.md](ROADMAP.md).
+> deployment that runs in production on one Mac mini. The brain and the
+> Claude Code, Codex and Copilot CLI clients work today on macOS and Linux;
+> the Telegram agent follows. See [ROADMAP.md](ROADMAP.md).
 
-## Quickstart (macOS: the brain and Claude Code)
+## Quickstart (macOS or Linux: the brain and your terminals)
 
-You need Docker Desktop running, a private GitHub repository for your notes
-(created with a README), a fine-grained GitHub token for it with
+You need Docker running, a private GitHub repository for your notes (created
+with a README), a fine-grained GitHub token for it with
 **Contents: Read and write**, and OpenAI and Anthropic API keys.
 [docs/getting-started.md](docs/getting-started.md) walks through each.
 
@@ -21,10 +21,10 @@ You need Docker Desktop running, a private GitHub repository for your notes
 git clone https://github.com/katabrainhub/katabrain.git && cd katabrain
 ./kb setup --brain-only        # checks each key with its provider, stores them in your keychain
 ./kb up                        # builds and starts the brain (a few minutes the first time)
-./kb client add claude-code    # Claude Code gets its own credential and the memory skill
+./kb client add claude-code    # or codex, or copilot: each gets its own credential and the memory skill
 ```
 
-Then ask Claude Code to remember something. `./kb status` shows what is
+Then ask your terminal to remember something. `./kb status` shows what is
 running, `./kb open brain` opens the brain's dashboard, and `./kb help` lists
 the rest. Every command ends by printing the next step.
 

@@ -7,7 +7,9 @@
   digest anywhere else; CI derives them from that file.
 - No personal data: no real e-mail addresses, chat or user IDs, domains or
   hostnames of a real deployment. Use `example.com`, `example.test` and
-  obviously fake IDs in fixtures.
+  obviously fake IDs in fixtures. Commit with your GitHub noreply address
+  (Settings → Emails → Keep my email addresses private); CI checks commit
+  e-mails as well as files and messages.
 - Shell is bash with `set -Eeuo pipefail` (or a documented reason not to) and
   must pass `shellcheck`.
 
@@ -39,6 +41,7 @@ Everything CI runs works locally:
 
 ```sh
 tests/kb/cli.sh                 # kb against stubs of docker, the keychain and the network
+tests/kb/libsecret.sh           # Linux only, inside a session with an unlocked GNOME Keyring
 tests/kb/compose.sh             # compose.yaml rendered by the real Compose
 tests/client/static.sh
 tests/gbrain/static.sh
@@ -55,6 +58,9 @@ export KATABRAIN_INSTANCE=kbtest
 ./kb up
 KATABRAIN_CLAUDE_SKILLS_DIR="$(mktemp -d)" ./kb client add claude-code
 ```
+
+`KATABRAIN_CODEX_SKILLS_DIR` and `KATABRAIN_COPILOT_SKILLS_DIR` do the same for
+the other terminals.
 
 `kb client add` refuses to replace a `katabrain-memory` skill it did not
 install, so an existing one is safe unless you pass `--force`.

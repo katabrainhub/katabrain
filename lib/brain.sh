@@ -162,9 +162,13 @@ kb_cmd_open() {
   [[ "$url" =~ ^http://localhost:[0-9]+/admin/auth/[a-f0-9]{64}$ ]] ||
     die "the brain returned an unexpected login link"
   step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
-  if command -v open >/dev/null; then
+  if [[ "$(uname -s)" == Darwin ]]; then
     open "$url"
+  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
+    xdg-open "$url" >/dev/null 2>&1
   else
+    # No browser here (a server, an SSH session): open it from a machine with
+    # one, through a tunnel such as `ssh -L <port>:localhost:<port> <host>`.
     say "  $url"
   fi
   next "./kb status"

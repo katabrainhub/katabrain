@@ -51,3 +51,20 @@ jobs:
 
       - name: Terminal client
         run: tests/client/static.sh
+
+  # The Linux desktop store against a real GNOME Keyring, not a stub.
+  libsecret:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install a keyring
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-tools dbus
+
+      - name: kb with the keyring
+        run: |
+          dbus-run-session -- bash -c \
+            'printf ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null; tests/kb/libsecret.sh'
