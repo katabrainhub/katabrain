@@ -25,16 +25,17 @@ kb_help() {
   cat <<EOF
 ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
 
-  ./kb setup --brain-only      check this machine, store your keys, write settings
-  ./kb up                      build if needed, start, activate persistence, self-check
-  ./kb client add claude-code  give Claude Code its own credential and the memory skill
-  ./kb status                  what is running and how the brain is doing
-  ./kb open brain              the brain's dashboard, logged in
-  ./kb secrets [list]          which secrets are stored (never their values)
-  ./kb secrets rotate <name>   replace one, then ./kb up
-  ./kb client list             the terminals with access
-  ./kb down                    stop everything; your data stays
-  ./kb compose <args>          docker compose with this brain's settings
+  ./kb setup --brain-only       check this machine, store your keys, write settings
+  ./kb up                       build if needed, start, activate persistence, self-check
+  ./kb client add <terminal>    claude-code, codex or copilot: its own credential and the memory skill
+  ./kb client list              the terminals with access, as the brain sees them
+  ./kb client revoke <name>     cut one terminal off; the others keep working
+  ./kb status                   what is running and how the brain is doing
+  ./kb open brain               the brain's dashboard, logged in
+  ./kb secrets [list]           which secrets are stored (never their values)
+  ./kb secrets rotate <name>    replace one, then ./kb up
+  ./kb down                     stop everything; your data stays
+  ./kb compose <args>           docker compose with this brain's settings
 
 Instance: $KB_INSTANCE (set KATABRAIN_INSTANCE to run a second brain beside it)
 EOF

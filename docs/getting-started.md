@@ -1,13 +1,16 @@
-# Getting started: the brain and Claude Code on macOS
+# Getting started: the brain and your terminals
 
-About 20 minutes, most of it waiting for the first build. At the end Claude
-Code captures to and recalls from your own brain.
+About 20 minutes on macOS or Linux, most of it waiting for the first build. At
+the end Claude Code, Codex or GitHub Copilot CLI captures to and recalls from
+your own brain.
 
 ## What you need
 
-1. **Docker Desktop**, installed and running
-   ([download](https://www.docker.com/products/docker-desktop/)). 8 GB of
-   memory for Docker is plenty.
+1. **Docker.** On macOS, Docker Desktop, installed and running
+   ([download](https://www.docker.com/products/docker-desktop/)). On Linux,
+   Docker Engine with the Compose plugin
+   ([install](https://docs.docker.com/engine/install/)), and your user in the
+   `docker` group (`sudo usermod -aG docker $USER`, then log in again).
 2. **A private GitHub repository for your knowledge.** Your brain keeps every
    page as Markdown in it, so it is also your backup and your way out. Create
    it on GitHub with **Add a README** ticked: an empty repository has no
@@ -23,6 +26,9 @@ Code captures to and recalls from your own brain.
 5. **An Anthropic API key** ([console.anthropic.com](https://console.anthropic.com/settings/keys)).
    The brain uses it to expand queries and for the dream cycle that links and
    summarizes your pages overnight.
+6. On Linux: `curl` and `openssl` (installed almost everywhere), and for a
+   desktop keyring `secret-tool` (`sudo apt install libsecret-tools` on Debian
+   and Ubuntu).
 
 ## 1. Set up
 
@@ -34,12 +40,19 @@ cd katabrain
 
 `kb setup` checks Docker, asks for the repository and the three keys, and
 checks each one with its provider as you paste it: a typo is caught here, not
-an hour later in a log. Input is hidden. Everything secret goes into your
-login keychain (look for items named *KataBrain (katabrain)* in Keychain
-Access); the settings it writes under
-`~/Library/Application Support/KataBrain/katabrain/` hold nothing secret.
+an hour later in a log. Input is hidden. Run it again whenever you like: press
+Enter to keep each stored value.
 
-Run it again whenever you like: press Enter to keep each stored value.
+Where secrets go:
+
+| Machine | Store |
+|---|---|
+| macOS | your login keychain (items named *KataBrain (katabrain)* in Keychain Access) |
+| Linux desktop | your keyring (GNOME Keyring, KWallet), through `secret-tool` |
+| Linux without a keyring (a server, a VM over SSH) | files readable only by you, under `~/.config/katabrain/katabrain/secrets/`, like SSH keys |
+
+The settings `kb` writes (`~/Library/Application Support/KataBrain/` on macOS,
+`~/.config/katabrain/` on Linux) hold nothing secret.
 
 ## 2. Start the brain
 
@@ -57,19 +70,24 @@ It ends with a self-check. Right after the first start, a warning that doctor
 did not complete is expected: autopilot's first sync is still running. Give it
 a few minutes; `./kb status` shows the brain catching up.
 
-## 3. Connect Claude Code
+## 3. Connect your terminals
+
+One command per terminal; each gets its own credential, which you can revoke
+without touching the others:
 
 ```sh
-./kb client add claude-code
+./kb client add claude-code    # Claude Code: ~/.claude/skills
+./kb client add codex          # Codex: ~/.agents/skills
+./kb client add copilot        # GitHub Copilot CLI: ~/.copilot/skills
 ```
 
-This registers Claude Code with the brain as its own OAuth client, stores its
-secret in the keychain, installs the `katabrain-memory` skill in
-`~/.claude/skills`, and checks that Claude Code can read the brain. The skill's
-thin client runs from the brain's own image, so there is nothing else to
-install.
+Each registers the terminal with the brain as its own OAuth client, stores its
+secret where `kb setup` put the others, installs the `katabrain-memory` skill
+in that terminal's skill folder, and checks that the terminal can read the
+brain. The skill runs the thin client from the brain's own image, so there is
+nothing else to install.
 
-Now open Claude Code and try:
+Now open the terminal and try:
 
 > remember that my KataBrain went live today
 
@@ -77,15 +95,22 @@ then, in a new session:
 
 > what do you know about my KataBrain?
 
-The first time, macOS asks whether the skill may read its keychain item:
+On macOS, the first call asks whether the skill may read its keychain item:
 choose **Always Allow**. A minute after the capture, the page appears in your
-knowledge repository on GitHub.
+knowledge repository on GitHub. Restart a terminal that was already open, or
+run `/skills reload` in Copilot, so it picks up the new skill.
+
+Copilot CLI also reads the skill folders of Claude Code (`~/.claude/skills`)
+and Codex (`~/.agents/skills`). With those set up too, Copilot may use their
+copy of the skill, so its captures carry that terminal's credential.
 
 ## Day to day
 
 | | |
 |---|---|
 | `./kb status` | what is running, how many pages, when the last sync ran |
+| `./kb client list` | the terminals with access, as the brain sees them |
+| `./kb client revoke codex` | cut one terminal off: in the brain first, then its secret and skill |
 | `./kb open brain` | Gbrain's dashboard, logged in with a single-use link |
 | `./kb secrets` | which secrets are stored (never their values) |
 | `./kb secrets rotate openai-api-key` | replace a key, then `./kb up` |
@@ -93,8 +118,9 @@ knowledge repository on GitHub.
 | `./kb compose logs -f gbrain` | the brain's log |
 
 The brain listens on `http://localhost:3131` (or the next free port), on this
-machine only. Remote access, the Telegram agent and more terminals are on the
-[roadmap](../ROADMAP.md).
+machine only. On a Linux server, `./kb open brain` prints the login link; open
+it from your own machine through `ssh -L 3131:localhost:3131 <server>`.
+Remote access and the Telegram agent are on the [roadmap](../ROADMAP.md).
 
 ## Privacy, honestly
 

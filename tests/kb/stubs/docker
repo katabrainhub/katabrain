@@ -29,10 +29,35 @@ case "${1:-}" in
   ps) [[ -f "$STUB_DIR/ps" ]] && cat "$STUB_DIR/ps"; exit 0 ;;
   volume) [[ -f "$STUB_DIR/volumes" ]] && cat "$STUB_DIR/volumes"; exit 0 ;;
   inspect) echo "${STUB_RUNNING:-true}" ;;
-  run) record_env "$@"; echo '{"status":"stub run"}' ;;
+  run)
+    record_env "$@"
+    case "$*" in
+      *"init --mcp-only"*) echo '{"status":"success","mode":"thin-client","oauth_secret_in_config":false}' ;;
+      *) echo '[]' ;;
+    esac
+    ;;
   compose)
     if [[ "$*" == *"version --short"* ]]; then echo 2.30.3; exit 0; fi
     record_env "$@"
+    case "$*" in
+      *"auth register-client"*)
+        # The format Gbrain pins byte for byte; the secret is a test value.
+        n="$(printf '%s' "$*" | sed -E 's/.*auth register-client ([a-z0-9-]+).*/\1/')"
+        id="gbrain_cl_$(printf '%x' "$(printf '%s' "$n" | cksum | cut -d' ' -f1)")"
+        printf 'OAuth client registered: "%s"\n\n  Client ID:           %s\n  Client Secret:       client-secret-TESTONLY-%s\n' "$n" "$id" "$n"
+        printf '%s\n' "$id" >> "$STUB_DIR/registered"
+        ;;
+      *"auth revoke-client"*)
+        id="${*##* }"
+        grep -qx "$id" "$STUB_DIR/registered" 2>/dev/null || { echo "No client found with id \"$id\"" >&2; exit 1; }
+        grep -vx "$id" "$STUB_DIR/registered" > "$STUB_DIR/registered.new" || true
+        mv "$STUB_DIR/registered.new" "$STUB_DIR/registered"
+        echo "OAuth client revoked"
+        ;;
+      *"auth clients"*)
+        [[ -f "$STUB_DIR/registered" ]] && sed 's/$/ active/' "$STUB_DIR/registered"
+        ;;
+    esac
     ;;
   *) exit 0 ;;
 esac

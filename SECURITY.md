@@ -18,12 +18,17 @@ projects; we will help route a report if you are unsure.
   the brain and the agent publish ports on `127.0.0.1` only.
 - **No secrets in the repository or the images.** CI scans every change and
   the image history.
-- **No secrets in files on your machine.** `kb` keeps API keys, the GitHub
-  token, the brain's admin token, the database password and each client's
-  OAuth secret in the login keychain. It hands them over on stdin or in the
-  environment of the one process that needs them, never on a command line,
-  and they reach containers as Compose secrets (files inside the container,
-  absent from `docker inspect`).
+- **Secrets in the OS keychain, not in files.** `kb` keeps API keys, the
+  GitHub token, the brain's admin token, the database password and each
+  client's OAuth secret in the macOS login keychain or a Linux desktop
+  keyring. On a Linux machine with no keyring (a server, a VM over SSH) they
+  go to files readable only by you, as SSH keys do; `kb setup` says so. `kb`
+  hands secrets over on stdin or in the environment of the one process that
+  needs them, never on a command line, and they reach containers as Compose
+  secrets (files inside the container, absent from `docker inspect`).
+- **Copilot CLI can borrow another terminal's skill.** It also reads Claude
+  Code's and Codex's skill folders, so it may act with their credential.
+  Revoking a client still disables every copy of that client's skill.
 
 Anyone who can run `docker` on the host can read every secret the containers
 hold. Treat Docker access as root access.

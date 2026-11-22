@@ -90,7 +90,10 @@ minutes.
    the seeded source and activating managed persistence. Terminals run the
    thin client from the brain image, so they need nothing but Docker.
 3. **More terminals.** Codex and Copilot targets, a Linux secret store,
-   `kb client list` and `kb client revoke`.
+   `kb client list` and `kb client revoke`. Each terminal's skill goes to the
+   folder its own documentation names (`~/.claude/skills`, `~/.agents/skills`,
+   `~/.copilot/skills`); Linux secrets go to the desktop keyring through
+   `secret-tool`, or to files only the user can read where no keyring runs.
 4. **Agent.** Full `kb setup`, `kb agent finish`, the Telegram guide, and a
    morning summary and alerts in Telegram, sent by a host job through the bot.
    Investigate running AlphaClaw as non-root: as root every executable is
@@ -129,7 +132,13 @@ read-only clone of the knowledge repo; the Google Workspace (gog) add-on.
   Postgres, so it gets a loopback forwarder (`localhost:<port>` → the brain over
   the Compose network) in milestone 4. Tailscale Serve (`gbrain mcp expose`)
   remains the option for clients on other machines.
-- Where Codex and Copilot CLI load skills from (milestone 3).
+- ~~Where Codex and Copilot CLI load skills from.~~ Decided in milestone 3:
+  Codex documents `$HOME/.agents/skills`; Copilot CLI reads `~/.copilot/skills`
+  and also `~/.claude/skills` and `~/.agents/skills`, keeping the first skill
+  of a given name it finds. Neither tool marks the commands it runs, so a
+  launcher cannot tell which tool called it: with Claude Code or Codex set up
+  too, Copilot may use their copy and credential. Each copy still dies with
+  its own client's revocation.
 - Whether Gbrain can run with a knowledge repository that never leaves the
   machine (no GitHub).
 - Whether CI can exercise a capture without a paid embedding key.

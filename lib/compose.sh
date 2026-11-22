@@ -5,7 +5,8 @@
 # touch a Compose project this repository did not create.
 
 # Docker Desktop does not always put its CLI on PATH. Its directory also holds
-# the credential helper that pulls need, so it goes on PATH as a whole.
+# the credential helper that pulls need, so it joins PATH, at the end, where it
+# cannot shadow any other program.
 kb_find_docker() {
   local candidate
   for candidate in "${KATABRAIN_DOCKER_BIN:-}" "$(command -v docker 2>/dev/null || true)" \
@@ -13,7 +14,7 @@ kb_find_docker() {
       /Applications/Docker.app/Contents/Resources/bin/docker; do
     if [[ -n "$candidate" && -x "$candidate" ]]; then
       KB_DOCKER="$candidate"
-      PATH="$(dirname "$candidate"):$PATH"
+      PATH="$PATH:$(dirname "$candidate")"
       export PATH
       return 0
     fi
@@ -22,8 +23,15 @@ kb_find_docker() {
 }
 
 kb_require_docker() {
-  kb_find_docker || die "Docker is not installed. Install Docker Desktop (https://www.docker.com/products/docker-desktop/), start it, and rerun."
-  "$KB_DOCKER" info >/dev/null 2>&1 || die "Docker is installed but not running. Start Docker Desktop and rerun."
+  kb_find_docker ||
+    die "Docker is not installed. Install Docker Desktop (macOS) or Docker Engine with the Compose plugin (Linux: https://docs.docker.com/engine/install/), start it, and rerun."
+  local info
+  if ! info="$("$KB_DOCKER" info 2>&1 >/dev/null)"; then
+    if [[ "$info" == *"permission denied"* ]]; then
+      die "you cannot use Docker yet: add yourself to the docker group (sudo usermod -aG docker \$USER), log in again, and rerun."
+    fi
+    die "Docker is installed but not running. Start Docker Desktop (or: sudo systemctl start docker) and rerun."
+  fi
   local version
   version="$("$KB_DOCKER" compose version --short 2>/dev/null || true)"
   version="${version#v}"
