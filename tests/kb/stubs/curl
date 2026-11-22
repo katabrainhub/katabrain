@@ -14,17 +14,22 @@
 #   sendMessage the chat and text land in $STUB_DIR/telegram-sent.
 #   expiry      with STUB_TOKEN_EXPIRY=YYYY-MM-DD, GitHub's response headers
 #               (-D -) name it as the token's expiration.
+#   tunnel      https://brain.example.test/<path> answers from
+#               $STUB_DIR/site/<path, / as _>: a first line "<status> [<location>]"
+#               (what -w prints), then the body; no file, no answer (exit 7).
 
 set -Eeuo pipefail
 
 printf 'curl %s\n' "$*" >> "$STUB_DIR/argv.log"
 
-out=/dev/null url="" headers="" data="" dump=0 method=GET stdin_used=0
+out=/dev/null url="" headers="" data="" dump=0 method=GET stdin_used=0 write_out="" fail=0 out_given=0
 read_stdin() { (( stdin_used )) && return 0; stdin_used=1; cat; }
 while (( $# )); do
   case "$1" in
-    -o) out="$2"; shift 2 ;;
-    -w|--max-time) shift 2 ;;
+    -o) out="$2" out_given=1; shift 2 ;;
+    -w) write_out="$2"; shift 2 ;;
+    --max-time) shift 2 ;;
+    -fsS|-f) fail=1; shift ;;
     -X) method="$2"; shift 2 ;;
     -D) [[ "$2" == - ]] && dump=1; shift 2 ;;
     -H)
@@ -48,6 +53,19 @@ while (( $# )); do
     *) url="$1"; shift ;;
   esac
 done
+
+if [[ "$url" == https://brain.example.test/* ]]; then
+  site="$STUB_DIR/site/$(printf '%s' "/${url#https://brain.example.test/}" | tr '/' '_')"
+  if [[ ! -f "$site" ]]; then
+    if [[ -n "$write_out" ]]; then printf '000 '; fi
+    exit 7
+  fi
+  status_line="$(head -n 1 "$site")"
+  if [[ -n "$write_out" ]]; then printf '%s' "$status_line"; fi
+  if (( fail )) && (( ${status_line%% *} >= 400 )); then exit 22; fi
+  if (( ! out_given )); then tail -n +2 "$site"; elif [[ "$out" != /dev/null ]]; then tail -n +2 "$site" > "$out"; fi
+  exit 0
+fi
 
 if [[ "$url" == http://localhost:* ]]; then
   path="/${url#http://localhost:*/}"

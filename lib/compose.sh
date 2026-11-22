@@ -46,12 +46,28 @@ kb_require_docker() {
 }
 
 # The variables compose.yaml interpolates. Exported in a subshell only.
+# Remote access is on once kb tunnel setup has proven /admin is behind
+# Cloudflare Access; from then on the brain's URL, and so its OAuth issuer, is
+# https://<hostname>. Otherwise it is http://localhost:<port>.
+kb_tunnel_on() { [[ -n "${KATABRAIN_TUNNEL_HOSTNAME:-}" && "${KATABRAIN_TUNNEL_VERIFIED:-}" == yes ]]; }
+kb_brain_url() {
+  if kb_tunnel_on; then printf 'https://%s' "$KATABRAIN_TUNNEL_HOSTNAME"
+  else printf 'http://localhost:%s' "${KATABRAIN_PORT:-}"; fi
+}
+
 kb_compose_env() {
   export COMPOSE_PROJECT_NAME="$KB_INSTANCE"
   export KATABRAIN_CONFIG_DIR="$KB_CONFIG_DIR"
-  if [[ "${KATABRAIN_AGENT:-}" == yes ]]; then
-    export COMPOSE_PROFILES=agent
-  fi
+  local profiles=""
+  if [[ "${KATABRAIN_AGENT:-}" == yes ]]; then profiles+=",agent"; fi
+  # KB_WITH_TUNNEL: the tunnel while kb tunnel setup checks it, and to remove it.
+  if kb_tunnel_on || [[ -n "${KB_WITH_TUNNEL:-}" ]]; then profiles+=",tunnel"; fi
+  if [[ -n "$profiles" ]]; then export COMPOSE_PROFILES="${profiles#,}"; fi
+  KATABRAIN_BRAIN_URL="$(kb_brain_url)"
+  # Inside the agent a localhost brain is reached through its relay; an https
+  # one directly.
+  if kb_tunnel_on; then KATABRAIN_BRAIN_RELAY_TARGET=""; else KATABRAIN_BRAIN_RELAY_TARGET="gbrain:${KATABRAIN_PORT:-}"; fi
+  export KATABRAIN_BRAIN_URL KATABRAIN_BRAIN_RELAY_TARGET
   local key
   for key in "${KB_PIN_KEYS[@]}" "${KB_SETTING_KEYS[@]}"; do
     export "${key?}"

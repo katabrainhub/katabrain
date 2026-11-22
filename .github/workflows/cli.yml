@@ -63,6 +63,9 @@ jobs:
       - name: kb doctor
         run: tests/kb/doctor.sh
 
+      - name: kb tunnel
+        run: tests/kb/tunnel.sh
+
       - name: compose.yaml
         run: tests/kb/compose.sh
 

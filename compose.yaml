@@ -76,9 +76,10 @@ services:
       # The brain listens on the same port inside and outside the container.
       # Its OAuth issuer must be http://localhost (or https), and a terminal's
       # thin client shares this container's network to reach it, so the URL
-      # has to work in both places.
+      # has to work in both places. With remote access on, kb sets it to the
+      # tunnel's https://<hostname> instead, and every client goes there.
       PORT: ${KATABRAIN_PORT:?}
-      GBRAIN_PUBLIC_URL: http://localhost:${KATABRAIN_PORT:?}
+      GBRAIN_PUBLIC_URL: ${KATABRAIN_BRAIN_URL:?}
       TZ: ${KATABRAIN_TZ:-UTC}
       GBRAIN_GIT_AUTHOR_NAME: ${KATABRAIN_GIT_AUTHOR_NAME:-KataBrain}
       GBRAIN_GIT_AUTHOR_EMAIL: ${KATABRAIN_GIT_AUTHOR_EMAIL:-katabrain@localhost}
@@ -155,10 +156,11 @@ services:
       ALPHACLAW_SETUP_URL: http://localhost:${KATABRAIN_AGENT_PORT:-3000}
       # The brain is http://localhost:<port> inside this container too, through
       # the entrypoint's relay over the default network: the agent never joins
-      # the network Postgres is on.
-      KATABRAIN_BRAIN_RELAY: gbrain:${KATABRAIN_PORT:?}
-      GBRAIN_REMOTE_ISSUER_URL: http://localhost:${KATABRAIN_PORT:?}/
-      GBRAIN_REMOTE_MCP_URL: http://localhost:${KATABRAIN_PORT:?}/mcp
+      # the network Postgres is on. With remote access on, the relay is off
+      # (an empty target) and the brain is its https URL.
+      KATABRAIN_BRAIN_RELAY: ${KATABRAIN_BRAIN_RELAY_TARGET-}
+      GBRAIN_REMOTE_ISSUER_URL: ${KATABRAIN_BRAIN_URL:?}/
+      GBRAIN_REMOTE_MCP_URL: ${KATABRAIN_BRAIN_URL:?}/mcp
       GBRAIN_REMOTE_CLIENT_ID: ${KATABRAIN_AGENT_CLIENT_ID:-}
     secrets:
       # Read by the entrypoint as root, then inherited by AlphaClaw and the
@@ -186,6 +188,39 @@ services:
       start_period: 180s
       start_interval: 5s
       retries: 3
+
+  # Remote access, an add-on (./kb tunnel setup, docs/remote-access.md): a
+  # Cloudflare Tunnel dialled out from this machine, so nothing listens on a
+  # public port. Its public hostname is routed to http://gbrain:<port> in the
+  # Cloudflare dashboard, and kb turns it on only once /admin is behind
+  # Cloudflare Access.
+  tunnel:
+    image: ${CLOUDFLARED_IMAGE:?}
+    profiles: [tunnel]
+    labels: {io.katabrain.kb: "1"}
+    restart: unless-stopped
+    # Metrics on loopback only, for the healthcheck.
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/TUNNEL_TOKEN
+    secrets:
+      # cloudflared runs as 65532 (nonroot) in its image.
+      - {source: tunnel_token, target: TUNNEL_TOKEN, uid: "65532", mode: 0400}
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      gbrain:
+        condition: service_healthy
+    networks:
+      - default
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
 
 networks:
   default:
@@ -223,3 +258,5 @@ secrets:
     environment: KATABRAIN_SECRET_WEBHOOK_TOKEN
   agent_client_secret:
     environment: KATABRAIN_SECRET_AGENT_CLIENT_SECRET
+  tunnel_token:
+    environment: KATABRAIN_SECRET_TUNNEL_TOKEN

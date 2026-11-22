@@ -17,16 +17,19 @@ render() {
     source "$root/versions.env"
     set +a
     export COMPOSE_PROJECT_NAME=kbconfigcheck KATABRAIN_PORT=3999 KATABRAIN_CONFIG_DIR="/tmp/kb config"
+    # What kb_compose_env derives: localhost unless a test says otherwise.
+    export KATABRAIN_BRAIN_URL="${KATABRAIN_BRAIN_URL:-http://localhost:3999}"
+    export KATABRAIN_BRAIN_RELAY_TARGET="${KATABRAIN_BRAIN_RELAY_TARGET-gbrain:3999}"
     local v
     for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT \
-        SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET; do
+        SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET TUNNEL_TOKEN; do
       export "KATABRAIN_SECRET_$v=placeholder-$v"
     done
     docker compose -f "$root/compose.yaml" config --format json "$@"
   )
 }
 
-if (cd "$root" && env -u GBRAIN_VERSION docker compose -f compose.yaml config >/dev/null 2>&1); then
+if (cd "$root" && env -u GBRAIN_VERSION KATABRAIN_BRAIN_URL=http://localhost:1 docker compose -f compose.yaml config >/dev/null 2>&1); then
   die "compose.yaml must refuse to render without the pins (plain docker compose, not ./kb)"
 fi
 ok "plain docker compose, without kb, is refused"
@@ -77,5 +80,28 @@ if q '.services.agent.environment | to_entries[] | .value' | grep -q placeholder
   die "a secret leaked into the agent's environment"
 fi
 ok "the agent: loopback only, off the database network, its four secrets as files, the brain through its relay"
+
+[[ -z "$(q '.services.tunnel // empty')" ]] || die "the tunnel must run only when its profile is on"
+# Remote access on: the tunnel's profile, kb's https URL and no relay.
+config="$(COMPOSE_PROFILES=agent,tunnel KATABRAIN_AGENT_PORT=3998 KATABRAIN_BRAIN_URL=https://brain.example.test \
+  KATABRAIN_BRAIN_RELAY_TARGET='' render)"
+[[ "$(q '.services.tunnel.ports // [] | length')" == 0 ]] || die "the tunnel must not publish a port"
+[[ "$(q '.services.tunnel.networks | keys | join(",")')" == default ]] || die "the tunnel must be off the database network"
+[[ "$(q '.services.tunnel.secrets | map(.target) | join(",")')" == TUNNEL_TOKEN &&
+   "$(q '.services.tunnel.environment.TUNNEL_TOKEN_FILE')" == /run/secrets/TUNNEL_TOKEN &&
+   "$(q '.services.tunnel.environment.TUNNEL_TOKEN // empty')" == "" ]] ||
+  die "the tunnel token must arrive as a file"
+[[ "$(q '.services.tunnel.command | join(" ")')" == *"--metrics 127.0.0.1:20241"* ]] ||
+  die "the tunnel's metrics must stay on its loopback"
+[[ "$(q '.services.tunnel.read_only')" == true && "$(q '.services.tunnel.cap_drop | join(",")')" == ALL ]] ||
+  die "the tunnel must run read-only, without capabilities"
+[[ "$(q '.services.gbrain.environment.GBRAIN_PUBLIC_URL')" == https://brain.example.test &&
+   "$(q '.services.agent.environment.GBRAIN_REMOTE_ISSUER_URL')" == https://brain.example.test/ &&
+   "$(q '.services.agent.environment.KATABRAIN_BRAIN_RELAY')" == "" ]] ||
+  die "with remote access on, the brain and the agent must use the https URL, without the relay"
+if q '.services[].environment // {} | to_entries[] | .value' | grep -q placeholder-; then
+  die "a secret leaked into a service's environment"
+fi
+ok "the tunnel: its profile only, no port, its token as a file, read-only; the brain and agent move to https"
 
 echo "all compose checks passed"

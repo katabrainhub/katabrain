@@ -46,7 +46,7 @@ images/client/          the thin client as a layer others COPY --from (milestone
 clients/katabrain-memory/   the terminal skill: SKILL.md, launcher, probes
 clients/targets/        where each terminal loads skills from
 integrations/openclaw/  add Gbrain to an existing AlphaClaw / OpenClaw
-addons/                 cloudflare-tunnel; later tailscale, google-workspace
+lib/tunnel.sh           remote access (Cloudflare Tunnel); later tailscale, google-workspace
 lib/                    bash modules used by kb
 docs/                   getting-started, how-to, reference, explanation, adr
 tests/                  bats and shell tests
@@ -127,7 +127,10 @@ minutes.
    attention label in `release.env`; `kb update` backs up, hands over to the
    target release's own `kb`, and rolls back with the backup when it does not
    start; `kb doctor [--fix]` checks drift from `versions.env`, OpenClaw
-   plugins included.
+   plugins included. Remote access ([docs/remote-access.md](docs/remote-access.md)):
+   `kb tunnel setup` runs a Cloudflare Tunnel (the `tunnel` profile) and moves
+   the brain's issuer to `https://<hostname>` only after `/admin` is seen
+   behind Cloudflare Access; doctor and the alerts keep checking it.
 7. **Dogfood.** The original Mac mini deployment moves onto this repository.
 
 The agent image still compiles its own copy of the thin client; building it

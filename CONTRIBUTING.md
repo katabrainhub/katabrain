@@ -66,6 +66,7 @@ Everything CI runs works locally:
 tests/kb/cli.sh                 # kb against stubs of docker, the keychain and the network
 tests/kb/agent.sh tests/kb/notify.sh tests/kb/backup.sh
 tests/kb/update.sh tests/kb/doctor.sh  # update builds a throwaway git origin with releases
+tests/kb/tunnel.sh                     # https://brain.example.test answers from fixture files
 tests/kb/libsecret.sh           # Linux only, inside a session with an unlocked GNOME Keyring
 tests/kb/compose.sh             # compose.yaml rendered by the real Compose
 tests/client/static.sh

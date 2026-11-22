@@ -27,6 +27,7 @@ record_env() {
     printf -- '--- %s\n' "$*"
     compgen -e | grep -E '^(KATABRAIN_SECRET_|GBRAIN_REMOTE_CLIENT_SECRET$|COMPOSE_PROJECT_NAME$|KATABRAIN_CONFIG_DIR$)' | sort
     printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}"
+    printf 'brain-url=%s relay=%s\n' "${KATABRAIN_BRAIN_URL:-}" "${KATABRAIN_BRAIN_RELAY_TARGET-unset}"
     if [[ -n "${KATABRAIN_SECRET_DATABASE_URL:-}" ]]; then
       printf 'database-url-shape %s\n' \
         "$(sed -E 's#^postgresql://gbrain:[0-9a-f]{48}@postgres:5432/gbrain\?sslmode=disable$#ok#' <<<"$KATABRAIN_SECRET_DATABASE_URL")"

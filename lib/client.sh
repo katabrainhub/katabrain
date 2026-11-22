@@ -116,8 +116,8 @@ kb_client_add() {
     printf 'KATABRAIN_CLIENT_TARGET=%s\n' "$target"
     printf 'KATABRAIN_CLIENT_ID=%s\n' "$client_id"
     printf 'KATABRAIN_SKILL_DIR=%s\n' "$skill_dir"
-    printf 'KATABRAIN_BRAIN_URL=http://localhost:%s\n' "$KATABRAIN_PORT"
-    printf 'KATABRAIN_BRAIN_CONTAINER=%s\n' "$(kb_brain_container)"
+    printf 'KATABRAIN_BRAIN_URL=%s\n' "$(kb_brain_url)"
+    printf 'KATABRAIN_BRAIN_CONTAINER=%s\n' "$(kb_client_brain_container)"
     printf 'KATABRAIN_CLIENT_IMAGE=%s\n' "$KB_GBRAIN_IMAGE"
     printf 'KATABRAIN_KEYSTORE=%s\n' "$KB_SECRET_STORE"
     printf 'KATABRAIN_SECRET_SERVICE=%s\n' "$KB_CLIENT_KEYCHAIN_SERVICE"
@@ -172,20 +172,24 @@ kb_client_add_openclaw() {
     printf 'KATABRAIN_CLIENT_NAME=%s\n' "$name"
     printf 'KATABRAIN_CLIENT_TARGET=openclaw\n'
     printf 'KATABRAIN_CLIENT_ID=%s\n' "$client_id"
-    printf 'KATABRAIN_BRAIN_URL=http://localhost:%s\n' "$KATABRAIN_PORT"
+    printf 'KATABRAIN_BRAIN_URL=%s\n' "$(kb_brain_url)"
   } > "$client_dir/client.env"
   ok "client $client_id registered; its secret is in $(kb_secret_store_name)"
 
   step "What $name's container needs"
   say "  Its image: COPY --from the KataBrain client layer (integrations/openclaw/README.md)."
-  say "  Its network: the brain's, $(kb_brain_network)."
+  if kb_tunnel_on; then
+    say "  Its network: any with internet access; the brain is https://$KATABRAIN_TUNNEL_HOSTNAME."
+  else
+    say "  Its network: the brain's, $(kb_brain_network)."
+  fi
   say "  Its environment:"
   say "    GBRAIN_HOME=<a directory on its persistent volume, e.g. /data/.katabrain>"
-  say "    GBRAIN_REMOTE_ISSUER_URL=http://localhost:$KATABRAIN_PORT/"
-  say "    GBRAIN_REMOTE_MCP_URL=http://localhost:$KATABRAIN_PORT/mcp"
+  say "    GBRAIN_REMOTE_ISSUER_URL=$(kb_brain_url)/"
+  say "    GBRAIN_REMOTE_MCP_URL=$(kb_brain_url)/mcp"
   say "    GBRAIN_REMOTE_CLIENT_ID=$client_id"
   say "    GBRAIN_REMOTE_CLIENT_SECRET=<from ./kb client secret $name; keep it in your secret store>"
-  say "    KATABRAIN_BRAIN_RELAY=gbrain:$KATABRAIN_PORT"
+  if ! kb_tunnel_on; then say "    KATABRAIN_BRAIN_RELAY=gbrain:$KATABRAIN_PORT"; fi
   next "inside the container: /opt/katabrain/bin/katabrain-openclaw-setup, then /opt/katabrain/bin/katabrain-verify"
 }
 
@@ -204,8 +208,8 @@ kb_client_refresh() {
     env="$KB_CLIENTS_DIR/$name/client.env"
     tmp="$(mktemp "$KB_CLIENTS_DIR/$name/.client.XXXXXX")"
     sed -e "s#^KATABRAIN_CLIENT_IMAGE=.*#KATABRAIN_CLIENT_IMAGE=$KB_GBRAIN_IMAGE#" \
-        -e "s#^KATABRAIN_BRAIN_URL=.*#KATABRAIN_BRAIN_URL=http://localhost:$KATABRAIN_PORT#" \
-        -e "s#^KATABRAIN_BRAIN_CONTAINER=.*#KATABRAIN_BRAIN_CONTAINER=$(kb_brain_container)#" \
+        -e "s#^KATABRAIN_BRAIN_URL=.*#KATABRAIN_BRAIN_URL=$(kb_brain_url)#" \
+        -e "s#^KATABRAIN_BRAIN_CONTAINER=.*#KATABRAIN_BRAIN_CONTAINER=$(kb_client_brain_container)#" \
         -e "s#^KATABRAIN_DOCKER=.*#KATABRAIN_DOCKER=$KB_DOCKER#" "$env" > "$tmp"
     mv "$tmp" "$env"
     if [[ -n "$skill" && -f "$skill/.katabrain" ]] && grep -qx "client=$name instance=$KB_INSTANCE" "$skill/.katabrain"; then
@@ -217,6 +221,12 @@ kb_client_refresh() {
     refreshed=$(( refreshed + 1 ))
   done < <(kb_client_names)
   (( refreshed )) || say "  no terminal clients to refresh"
+}
+
+# The container whose network a terminal's thin client shares to reach a
+# localhost brain; none for an https one.
+kb_client_brain_container() {
+  if ! kb_tunnel_on; then kb_brain_container; fi
 }
 
 # The Compose network a container must join to reach the brain by name.
