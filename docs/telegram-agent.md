@@ -1,0 +1,94 @@
+# The Telegram agent
+
+Your brain plus an assistant you talk to in Telegram: tell it what to
+remember, ask it what you know. It is [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphaclaw)
+running [OpenClaw](https://docs.openclaw.ai), set up by `kb` so that it
+captures to and answers from your KataBrain.
+
+Do [getting started](getting-started.md) first, or do both at once: run
+`./kb setup` without `--brain-only` and it asks for the agent too.
+
+## What you need
+
+1. **A Telegram bot.** In Telegram, message [@BotFather](https://t.me/BotFather),
+   send `/newbot`, pick a name and a username ending in `bot`, and copy the
+   token it answers with. Keep it private: whoever has it can act as the bot.
+2. **An empty private GitHub repository for the agent's workspace**, for
+   example `you/my-agent`. The agent keeps its instructions, skills and
+   settings there, and AlphaClaw commits to it every hour. Create it **without**
+   a README: AlphaClaw fills it itself, and refuses a repository that already
+   has commits.
+3. **A fine-grained GitHub token for that repository only**, with
+   **Contents: Read and write**. It must not be the knowledge repository's
+   token: the agent writes your knowledge only through the brain, never to
+   its repository directly.
+4. Your **Anthropic API key**, already stored by `kb setup`. The agent uses it
+   for its model.
+
+## Set up
+
+```sh
+./kb setup      # answers you gave before are kept; the agent's questions come last
+./kb up         # starts the agent, onboards it, connects it to the brain
+./kb agent pair # lets your Telegram account talk to it
+```
+
+`kb setup` checks the bot token with Telegram and the workspace repository with
+GitHub as you paste them. The model defaults to Claude Sonnet; press Enter to
+keep it.
+
+`kb up` then:
+
+1. registers the agent with the brain as its own client (like a terminal, and
+   revocable on its own);
+2. starts AlphaClaw and onboards it, the same way its web wizard would: the
+   model, your bot, and the workspace repository;
+3. connects it to the brain: the Gbrain thin client, the memory contract that
+   tells it the brain is your memory, the capture and query skills, and a
+   cautious exec policy that lets it run the thin client and nothing else
+   without asking;
+4. runs the agent's self-check.
+
+`kb agent pair` asks you to send your bot any message. The bot does not
+answer strangers: it replies with a pairing code and waits. `kb` shows who
+wrote and asks you to confirm; once approved, that account talks to the agent.
+
+Then try, in Telegram:
+
+> remember that the dentist moved my appointment to March 3 at 10:00
+
+and later:
+
+> when is my dentist appointment?
+
+## Day to day
+
+| | |
+|---|---|
+| `./kb status` | the agent's state, pairing and self-check, next to the brain's |
+| `./kb open agent` | AlphaClaw's dashboard; its password is put on your clipboard |
+| `./kb agent password` | prints that password, where there is no clipboard |
+| `./kb agent finish` | reapplies the KataBrain wiring (safe to rerun) |
+| `./kb compose logs -f agent` | the agent's log |
+
+The dashboard listens on `http://localhost:3000` (or the next free port), on
+this machine only.
+
+## What the agent can and cannot do
+
+- It reaches the brain only as its own OAuth client, through a relay inside its
+  container: it never holds a database credential and is not on the network
+  the database is on.
+- Its exec policy is OpenClaw's *cautious* preset: the Gbrain thin client is
+  allowed, and anything else asks first. On Telegram, asking means refusing,
+  since there is nobody to approve it.
+- Changes to its instructions (`AGENTS.md`, `SOUL.md`, `USER.md`,
+  `IDENTITY.md`, `openclaw.json`) are flagged by its hourly self-check until
+  you review them; see `./kb status`.
+- Its workspace repository holds no secrets: AlphaClaw keeps provider keys and
+  the bot token in the agent's own volume.
+
+## Already running AlphaClaw or OpenClaw?
+
+This guide sets up a new agent. Adding the brain to an existing AlphaClaw or
+OpenClaw is milestone 5 on the [roadmap](../ROADMAP.md).

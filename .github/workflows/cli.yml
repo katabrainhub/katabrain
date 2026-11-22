@@ -8,6 +8,7 @@ on:
       - compose.yaml
       - clients/**
       - images/gbrain/entrypoint.sh
+      - images/agent/**
       - tests/kb/**
       - tests/client/**
       - versions.env
@@ -21,6 +22,7 @@ on:
       - compose.yaml
       - clients/**
       - images/gbrain/entrypoint.sh
+      - images/agent/**
       - tests/kb/**
       - tests/client/**
       - versions.env
@@ -45,6 +47,9 @@ jobs:
 
       - name: kb
         run: tests/kb/cli.sh
+
+      - name: kb with the agent
+        run: tests/kb/agent.sh
 
       - name: compose.yaml
         run: tests/kb/compose.sh

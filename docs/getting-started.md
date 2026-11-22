@@ -120,7 +120,10 @@ copy of the skill, so its captures carry that terminal's credential.
 The brain listens on `http://localhost:3131` (or the next free port), on this
 machine only. On a Linux server, `./kb open brain` prints the login link; open
 it from your own machine through `ssh -L 3131:localhost:3131 <server>`.
-Remote access and the Telegram agent are on the [roadmap](../ROADMAP.md).
+
+To talk to your brain from Telegram, add the agent:
+[the Telegram agent](telegram-agent.md). Remote access is on the
+[roadmap](../ROADMAP.md).
 
 ## Privacy, honestly
 

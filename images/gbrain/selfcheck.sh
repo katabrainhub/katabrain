@@ -56,7 +56,7 @@ if [[ "$EUID" -eq 0 ]]; then
 fi
 
 # doctor needs the database URL; a `docker compose exec` starts without it.
-# shellcheck source=secrets.sh
+# shellcheck source=../shared/secrets.sh
 source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
 katabrain_load_secrets || exit 64
 

@@ -20,7 +20,7 @@ set -Eeuo pipefail
 readonly SOURCES_FILE="${GBRAIN_SOURCES_FILE:-/etc/katabrain/sources.json}"
 readonly SECRETS_DIR="${KATABRAIN_SECRETS_DIR:-/run/secrets}"
 
-# shellcheck source=secrets.sh
+# shellcheck source=../shared/secrets.sh
 source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
 katabrain_load_secrets || exit 64
 

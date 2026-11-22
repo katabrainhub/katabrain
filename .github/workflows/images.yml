@@ -59,6 +59,7 @@ jobs:
           tests/agent/selfcheck-invariants.sh
           tests/agent/selfcheck-exec-posture.sh
           tests/agent/entrypoint.sh
+          tests/agent/relay.sh
 
       # The build itself runs Gbrain's thin-client suite and the KataBrain
       # probes, and asserts the installed AlphaClaw and OpenClaw versions.

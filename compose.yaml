@@ -61,6 +61,7 @@ services:
       context: images/gbrain
       additional_contexts:
         probe: clients/katabrain-memory/tests
+        shared: images/shared
       args:
         BUN_VERSION: ${BUN_VERSION:?}
         BUN_DIGEST: ${BUN_DIGEST:?}
@@ -124,6 +125,66 @@ services:
       start_interval: 5s
       retries: 3
 
+  # The Telegram agent: AlphaClaw (OpenClaw) with the Gbrain thin client. Only
+  # with the `agent` profile, which ./kb enables once setup has the agent.
+  agent:
+    profiles: [agent]
+    image: katabrain-local/agent:${ALPHACLAW_VERSION:?run through ./kb}-gbrain${GBRAIN_VERSION:?}
+    build:
+      context: images/agent
+      additional_contexts:
+        probe: clients/katabrain-memory/tests
+        shared: images/shared
+      args:
+        BUN_VERSION: ${BUN_VERSION:?}
+        BUN_DIGEST: ${BUN_DIGEST:?}
+        NODE_VERSION: ${NODE_VERSION:?}
+        NODE_DIGEST: ${NODE_DIGEST:?}
+        GBRAIN_VERSION: ${GBRAIN_VERSION:?}
+        GBRAIN_COMMIT: ${GBRAIN_COMMIT:?}
+        ALPHACLAW_VERSION: ${ALPHACLAW_VERSION:?}
+        OPENCLAW_VERSION: ${OPENCLAW_VERSION:?}
+    pull_policy: never
+    labels: {io.katabrain.kb: "1"}
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      TZ: ${KATABRAIN_TZ:-UTC}
+      ALPHACLAW_SETUP_URL: http://localhost:${KATABRAIN_AGENT_PORT:-3000}
+      # The brain is http://localhost:<port> inside this container too, through
+      # the entrypoint's relay over the default network: the agent never joins
+      # the network Postgres is on.
+      KATABRAIN_BRAIN_RELAY: gbrain:${KATABRAIN_PORT:?}
+      GBRAIN_REMOTE_ISSUER_URL: http://localhost:${KATABRAIN_PORT:?}/
+      GBRAIN_REMOTE_MCP_URL: http://localhost:${KATABRAIN_PORT:?}/mcp
+      GBRAIN_REMOTE_CLIENT_ID: ${KATABRAIN_AGENT_CLIENT_ID:-}
+    secrets:
+      # Read by the entrypoint as root, then inherited by AlphaClaw and the
+      # gateway; the agent's provider keys and bot token live in its own /data/.env.
+      - {source: setup_password, target: SETUP_PASSWORD, mode: 0400}
+      - {source: gateway_token, target: OPENCLAW_GATEWAY_TOKEN, mode: 0400}
+      - {source: webhook_token, target: WEBHOOK_TOKEN, mode: 0400}
+      - {source: agent_client_secret, target: GBRAIN_REMOTE_CLIENT_SECRET, mode: 0400}
+    depends_on:
+      gbrain:
+        condition: service_healthy
+    networks:
+      - default
+    volumes:
+      - agent-data:/data
+    ports:
+      - "127.0.0.1:${KATABRAIN_AGENT_PORT:-3000}:3000"
+    # Steady use is ~0.5 GB; the cap catches the dashboard's pairing subprocess
+    # spike, restarting the container rather than pushing the host into swap.
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 180s
+      start_interval: 5s
+      retries: 3
+
 networks:
   default:
   db:
@@ -133,6 +194,8 @@ volumes:
   postgres-data:
     labels: {io.katabrain.kb: "1"}
   gbrain-data:
+    labels: {io.katabrain.kb: "1"}
+  agent-data:
     labels: {io.katabrain.kb: "1"}
 
 # Values come from the environment of the `docker compose` process, which ./kb
@@ -150,3 +213,11 @@ secrets:
     environment: KATABRAIN_SECRET_ADMIN_TOKEN
   github_pat:
     environment: KATABRAIN_SECRET_GITHUB_PAT
+  setup_password:
+    environment: KATABRAIN_SECRET_SETUP_PASSWORD
+  gateway_token:
+    environment: KATABRAIN_SECRET_GATEWAY_TOKEN
+  webhook_token:
+    environment: KATABRAIN_SECRET_WEBHOOK_TOKEN
+  agent_client_secret:
+    environment: KATABRAIN_SECRET_AGENT_CLIENT_SECRET

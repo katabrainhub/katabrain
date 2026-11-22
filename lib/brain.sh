@@ -17,7 +17,8 @@ kb_cmd_up() {
   step "Building and starting the brain (the first run builds the image: a few minutes)"
   # The first boot clones the knowledge repository before it serves, inside
   # the healthcheck's start period.
-  kb_compose build gbrain || die "the brain image did not build; see the lines above"
+  # Builds every image in use: the brain, and the agent when there is one.
+  kb_compose build || die "an image did not build; see the lines above"
   if ! kb_compose_secrets up --detach --wait --wait-timeout 900 postgres gbrain; then
     warn "the brain did not become healthy; its last log lines:"
     kb_compose logs --tail 40 gbrain >&2 || true
@@ -36,6 +37,13 @@ kb_cmd_up() {
     warn "./kb status shows it again."
   fi
 
+  if kb_agent_enabled; then
+    kb_agent_up
+    if [[ -z "${KATABRAIN_TELEGRAM_CHAT_ID:-}" ]]; then
+      next "./kb agent pair  (then talk to @$KATABRAIN_TELEGRAM_BOT in Telegram)"
+      return 0
+    fi
+  fi
   if [[ -z "$(kb_client_names)" ]]; then
     next "./kb client add claude-code"
   else
@@ -128,6 +136,21 @@ kb_cmd_status() {
       \"\(.failed_jobs_24h) failed jobs in 24h\"" 2>/dev/null || true
   ' || warn "could not read the brain's state"
 
+  if kb_agent_enabled; then
+    step "Agent"
+    if [[ "$("$KB_DOCKER" inspect -f '{{.State.Running}}' "$(kb_agent_container)" 2>/dev/null)" != true ]]; then
+      warn "not running; ./kb up starts it"
+    else
+      ok "dashboard on $(kb_agent_url) (./kb open agent)"
+      if [[ -n "${KATABRAIN_TELEGRAM_CHAT_ID:-}" ]]; then
+        ok "paired with your Telegram account; talk to @$KATABRAIN_TELEGRAM_BOT"
+      else
+        warn "not paired yet: ./kb agent pair"
+      fi
+      kb_compose exec -T agent agent-selfcheck 2>/dev/null | grep -E 'DEGRADED|OK:' | sed 's/^\[[a-z-]*\] /  /' || true
+    fi
+  fi
+
   step "Clients"
   local name
   local names
@@ -149,7 +172,11 @@ kb_brain_http_ok() {
 
 kb_cmd_open() {
   local what="${1:-}"
-  [[ "$what" == brain && $# -eq 1 ]] || die "usage: ./kb open brain  (the agent's dashboard arrives in milestone 4)"
+  [[ $# -eq 1 && ( "$what" == brain || "$what" == agent ) ]] || die "usage: ./kb open brain | agent"
+  if [[ "$what" == agent ]]; then
+    kb_open_agent
+    return
+  fi
   kb_brain_prepare
   kb_brain_running || die "the brain is not running; run: ./kb up"
 

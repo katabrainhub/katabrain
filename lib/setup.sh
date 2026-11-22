@@ -10,11 +10,9 @@ kb_cmd_setup() {
   for arg in "$@"; do
     case "$arg" in
       --brain-only) brain_only=1 ;;
-      *) die "usage: ./kb setup --brain-only" ;;
+      *) die "usage: ./kb setup [--brain-only]" ;;
     esac
   done
-  (( brain_only )) ||
-    die "the Telegram agent arrives in milestone 4; for now run: ./kb setup --brain-only"
 
   step "Checking this machine"
   case "$(uname -s)" in
@@ -75,6 +73,10 @@ kb_cmd_setup() {
     fi
   done
 
+  if (( ! brain_only )); then
+    kb_setup_agent
+  fi
+
   step "Settings"
   KATABRAIN_PORT="${KATABRAIN_PORT:-$(kb_free_port 3131)}"
   KATABRAIN_TZ="${KATABRAIN_TZ:-$(kb_host_timezone)}"
@@ -83,9 +85,65 @@ kb_cmd_setup() {
   kb_write_settings
   kb_write_sources
   ok "brain on http://localhost:$KATABRAIN_PORT (this machine only), time zone $KATABRAIN_TZ"
+  if [[ "${KATABRAIN_AGENT:-}" == yes ]]; then
+    ok "agent dashboard on http://localhost:$KATABRAIN_AGENT_PORT, Telegram bot @$KATABRAIN_TELEGRAM_BOT"
+  fi
   ok "settings in $KB_CONFIG_DIR"
 
   next "./kb up"
+}
+
+# The Telegram agent: a bot, an empty repository for the agent's workspace with
+# a token of its own, and the model. The agent's token never reaches the
+# knowledge repository: the agent writes knowledge only through the brain.
+kb_setup_agent() {
+  step "Telegram agent"
+  say "The agent is AlphaClaw (OpenClaw), reached through your own Telegram bot."
+  say "  Bot: in Telegram, message @BotFather, send /newbot, and copy the token it gives you."
+  say "  Workspace: an EMPTY private GitHub repository (no README) where the agent keeps"
+  say "  its instructions and skills, and a fine-grained token for that repository only,"
+  say "  with Contents: Read and write."
+
+  local name value mode repo
+  mode=required
+  secret_has telegram-bot-token && mode=keep
+  value="$(kb_prompt_secret telegram-bot-token "$mode")" || die "setup cancelled"
+  secret_set telegram-bot-token "$value"
+  check_telegram_token "$value" || true
+  KATABRAIN_TELEGRAM_BOT="${KB_TELEGRAM_BOT:-${KATABRAIN_TELEGRAM_BOT:-}}"
+
+  if [[ -z "${KATABRAIN_AGENT_CLIENT_ID:-}" ]]; then
+    while :; do
+      repo="$(ask "Agent workspace repository (owner/name)" "${KATABRAIN_AGENT_REPO:-}")" || die "setup cancelled"
+      repo="$(kb_normalize_repo "$repo")" && break
+      warn "expected owner/name or https://github.com/owner/name"
+    done
+    KATABRAIN_AGENT_REPO="$(kb_repo_slug "$repo")"
+    [[ "$KATABRAIN_AGENT_REPO" != "$(kb_repo_slug "${KATABRAIN_KNOWLEDGE_REPO:-}")" ]] ||
+      die "the agent's workspace must be a different repository from your knowledge"
+    mode=required
+    secret_has agent-github-pat && mode=keep
+    value="$(kb_prompt_secret agent-github-pat "$mode")" || die "setup cancelled"
+    secret_set agent-github-pat "$value"
+  else
+    ok "the agent is already onboarded with workspace $KATABRAIN_AGENT_REPO (kept)"
+  fi
+  unset value
+
+  KATABRAIN_AGENT_MODEL="$(ask "Model" "${KATABRAIN_AGENT_MODEL:-anthropic/claude-sonnet-5-5}")" || die "setup cancelled"
+  [[ "$KATABRAIN_AGENT_MODEL" =~ ^anthropic/[a-z0-9.-]+$ ]] ||
+    die "kb sets the agent up with your Anthropic key, so the model must be anthropic/<model>"
+
+  for name in setup-password gateway-token webhook-token; do
+    if secret_has "$name"; then
+      ok "$name already generated (kept)"
+    else
+      secret_set "$name" "$(secret_generate "$name")"
+      ok "generated $name"
+    fi
+  done
+  KATABRAIN_AGENT=yes
+  KATABRAIN_AGENT_PORT="${KATABRAIN_AGENT_PORT:-$(kb_free_port 3000)}"
 }
 
 # owner/name, https://github.com/owner/name(.git), git@github.com:owner/name.git

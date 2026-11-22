@@ -1,32 +1,77 @@
 #!/usr/bin/env bash
 #
-# Stand-in for curl, as kb calls it: -sS -o <file> -w '%{http_code}'
-# --max-time N -H @- <url>, headers on stdin. A credential containing "bad" is
-# rejected (401); anything else is accepted. A repository named */no-push is
-# visible but not writable, and */empty has no branch.
+# Stand-in for curl, as kb calls it. Headers come on stdin (-H @-) or from a
+# file (-H @/dev/fd/N); a body on stdin (--data-binary @-); a URL from curl's
+# config on stdin (-K -). A credential containing "bad" is rejected (401).
+#
+#   GitHub      a repository named */no-push is visible but not writable; */empty
+#               has no branch; one whose name contains "workspace" has no
+#               commits (an empty repository, as AlphaClaw wants).
+#   Telegram    getMe answers @kb_test_bot.
+#   localhost   AlphaClaw's API: login sets a session cookie, onboarding is
+#               recorded in $STUB_DIR/onboard.json. Anything else on localhost
+#               is unreachable (exit 7), unless STUB_BRAIN_UP is set.
 
 set -Eeuo pipefail
 
 printf 'curl %s\n' "$*" >> "$STUB_DIR/argv.log"
 
-out=/dev/null url="" headers=""
+out=/dev/null url="" headers="" data="" dump=0 method=GET stdin_used=0
+read_stdin() { (( stdin_used )) && return 0; stdin_used=1; cat; }
 while (( $# )); do
   case "$1" in
     -o) out="$2"; shift 2 ;;
     -w|--max-time) shift 2 ;;
-    -H) [[ "$2" == @- ]] && headers="$(cat)"; shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    -D) [[ "$2" == - ]] && dump=1; shift 2 ;;
+    -H)
+      case "$2" in
+        @-) headers+="$(read_stdin)"$'\n' ;;
+        @*) headers+="$(cat "${2#@}")"$'\n' ;;
+        *) headers+="$2"$'\n' ;;
+      esac
+      shift 2
+      ;;
+    --data-binary) [[ "$2" == @- ]] && data="$(read_stdin)"; [[ "$method" == GET ]] && method=POST; shift 2 ;;
+    -K) [[ "$2" == - ]] && url="$(read_stdin | sed -n 's/^url = "\(.*\)"$/\1/p')"; shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
 
 if [[ "$url" == http://localhost:* ]]; then
+  path="/${url#http://localhost:*/}"
+  case "$path" in
+    /api/auth/login)
+      [[ "$data" == *'"password":"'* ]] || exit 22
+      (( dump )) && printf 'HTTP/1.1 200 OK\r\nSet-Cookie: setup_token=stub-session; Path=/; HttpOnly\r\n\r\n'
+      exit 0
+      ;;
+    /api/onboard/status|/api/onboard)
+      if [[ "$headers" != *"Cookie: setup_token=stub-session"* ]]; then
+        printf '{"ok":false}' > "$out"; printf '401'; exit 0
+      fi
+      if [[ "$path" == /api/onboard/status ]]; then
+        if [[ -f "$STUB_DIR/onboard.json" ]]; then printf '{"onboarded":true}' > "$out"; else printf '{"onboarded":false}' > "$out"; fi
+      else
+        printf '%s' "$data" > "$STUB_DIR/onboard.json"
+        printf '{"ok":true}' > "$out"
+      fi
+      printf '200'
+      exit 0
+      ;;
+  esac
+  [[ -n "${STUB_BRAIN_UP:-}" ]] && exit 0
   exit 7
 fi
 
 code=200 body='{}'
-if [[ "$headers" == *bad* ]]; then
+if [[ "$headers" == *bad* || "$url" == *bad* ]]; then
   code=401
+elif [[ "$url" == https://api.telegram.org/bot*/getMe ]]; then
+  body='{"ok":true,"result":{"id":42,"is_bot":true,"username":"kb_test_bot"}}'
+elif [[ "$url" == https://api.github.com/repos/*/commits* ]]; then
+  [[ "$url" == *workspace* ]] && code=409
 elif [[ "$url" == https://api.github.com/repos/*/branches/* ]]; then
   [[ "$url" == */empty/branches/* ]] && code=404
 elif [[ "$url" == https://api.github.com/repos/* ]]; then

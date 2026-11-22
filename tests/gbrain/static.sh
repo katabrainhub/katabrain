@@ -16,7 +16,7 @@ die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
 # --- Syntax -------------------------------------------------------------------
 
-for f in entrypoint.sh supervisor.sh selfcheck.sh gbrain-wrapper.sh secrets.sh activate-persistence.sh; do
+for f in entrypoint.sh supervisor.sh selfcheck.sh gbrain-wrapper.sh activate-persistence.sh ../shared/secrets.sh; do
   bash -n "$dir/$f" || die "$f does not parse"
 done
 ok "scripts parse"
@@ -32,7 +32,7 @@ printf 'not-a-credential' > "$work/secrets/GBRAIN_PUBLIC_URL"
 load() {
   env -i PATH="$PATH" KATABRAIN_SECRETS_DIR="$work/secrets" "$@" bash -c '
     source "$1"; katabrain_load_secrets || exit $?
-    printf "%s|%s|%s|%s|%s\n" "${OPENAI_API_KEY:-}" "${GBRAIN_DATABASE_URL:-}" "${LD_PRELOAD:-}" "${GBRAIN_PUBLIC_URL:-}" "$PATH"' _ "$dir/secrets.sh"
+    printf "%s|%s|%s|%s|%s\n" "${OPENAI_API_KEY:-}" "${GBRAIN_DATABASE_URL:-}" "${LD_PRELOAD:-}" "${GBRAIN_PUBLIC_URL:-}" "$PATH"' _ "$root/images/shared/secrets.sh"
 }
 out="$(load)"
 [[ "$out" == "sk-test-value|postgresql://u:p\$w@db:5432/x?sslmode=disable|||$PATH" ]] ||
@@ -91,7 +91,7 @@ cat > "$work/sources.json" <<EOF
  {"id":"personal","name":"P","repository":"https://github.com/example/p.git","branch":"main","path":"$work/data/personal","credential_env":"A"},
  {"id":"team","name":"T","repository":"https://github.com/example/t.git","branch":"main","path":"$work/data/team","credential_env":"B"}]}
 EOF
-selfcheck() { KATABRAIN_LIB_DIR="$dir" GBRAIN_SOURCES_FILE="$work/sources.json" bash "$dir/selfcheck.sh" 2>&1 || true; }
+selfcheck() { KATABRAIN_LIB_DIR="$root/images/shared" GBRAIN_SOURCES_FILE="$work/sources.json" bash "$dir/selfcheck.sh" 2>&1 || true; }
 
 out="$(selfcheck)"
 grep -q 'checking personal' <<<"$out" && grep -q 'checking team' <<<"$out" || \

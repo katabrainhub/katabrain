@@ -2,7 +2,7 @@
 #
 # The KataBrain brain: Gbrain's HTTP MCP server plus autopilot, at the pins in
 # versions.env. Build with scripts/build-image.sh gbrain or ./kb up, which pass
-# them and the `probe` build context; every ARG below is required and has no
+# them and the `probe` and `shared` build contexts; every ARG below is required and has no
 # default, so a second copy of a pin cannot exist here.
 
 ARG BUN_VERSION
@@ -74,7 +74,9 @@ RUN --mount=type=bind,from=probe,target=/probe \
     && rm -f test/katabrain-thin-client-probe.test.ts \
     && exit "$status"
 
-COPY secrets.sh /usr/local/lib/katabrain/secrets.sh
+# `shared` is a named build context (images/shared), like `probe`.
+# hadolint ignore=DL3022
+COPY --from=shared secrets.sh /usr/local/lib/katabrain/secrets.sh
 COPY entrypoint.sh /usr/local/bin/gbrain-entrypoint
 COPY supervisor.sh /usr/local/bin/gbrain-supervisor
 COPY gbrain-wrapper.sh /usr/local/bin/gbrain

@@ -20,18 +20,21 @@ source "$KB_ROOT/lib/setup.sh"
 source "$KB_ROOT/lib/brain.sh"
 # shellcheck source=lib/client.sh
 source "$KB_ROOT/lib/client.sh"
+# shellcheck source=lib/agent.sh
+source "$KB_ROOT/lib/agent.sh"
 
 kb_help() {
   cat <<EOF
 ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
 
-  ./kb setup --brain-only       check this machine, store your keys, write settings
-  ./kb up                       build if needed, start, activate persistence, self-check
+  ./kb setup                    check this machine, store your keys (--brain-only: no agent)
+  ./kb up                       build if needed, start, activate persistence, onboard the agent
+  ./kb agent pair               let your Telegram account talk to the agent
   ./kb client add <terminal>    claude-code, codex or copilot: its own credential and the memory skill
   ./kb client list              the terminals with access, as the brain sees them
   ./kb client revoke <name>     cut one terminal off; the others keep working
   ./kb status                   what is running and how the brain is doing
-  ./kb open brain               the brain's dashboard, logged in
+  ./kb open brain|agent         the brain's dashboard (logged in), or the agent's
   ./kb secrets [list]           which secrets are stored (never their values)
   ./kb secrets rotate <name>    replace one, then ./kb up
   ./kb down                     stop everything; your data stays
@@ -39,7 +42,7 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
 
 Instance: $KB_INSTANCE (set KATABRAIN_INSTANCE to run a second brain beside it)
 EOF
-  next "./kb setup --brain-only"
+  next "./kb setup"
 }
 
 main() {
@@ -52,6 +55,7 @@ main() {
     status) kb_cmd_status "$@" ;;
     open) kb_cmd_open "$@" ;;
     client) kb_cmd_client "$@" ;;
+    agent) kb_cmd_agent "$@" ;;
     secrets) kb_cmd_secrets "$@" ;;
     compose) kb_cmd_compose "$@" ;;
     help|-h|--help) kb_help ;;

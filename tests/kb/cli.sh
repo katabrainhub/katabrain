@@ -205,6 +205,7 @@ done
 ok "client list shows each terminal and what the brain says about it"
 
 out="$(kb client revoke codex 2>&1)" || die "revoke failed: $out"
+if grep -q 'no longer knew' <<<"$out"; then die "the brain was not asked to revoke the right client: $out"; fi
 [[ ! -e "$work/skills/agents/katabrain-memory" ]] || die "the revoked client's skill was left installed"
 [[ ! -e "$STUB_DIR/keychain/com.katabrain.kbtest.clients__codex" ]] || die "the revoked client's secret was left in the store"
 [[ ! -e "$work/config/clients/codex" ]] || die "the revoked client's directory was left"

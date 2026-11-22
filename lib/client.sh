@@ -78,6 +78,7 @@ kb_client_add() {
     die "unknown terminal '$target'; choose one of: $KB_CLIENT_TARGETS"
   name="${name:-$target}"
   [[ "$name" =~ ^[a-z][a-z0-9-]{0,63}$ ]] || die "client names are lowercase letters, digits and hyphens"
+  [[ "$name" != "$KB_AGENT_CLIENT_NAME" ]] || die "$name is the agent's client name; choose another with --name"
 
   kb_brain_prepare
   kb_require_secret_store
@@ -95,25 +96,8 @@ kb_client_add() {
   fi
 
   step "Registering $name with the brain"
-  local default_source output client_id="" client_secret="" line
-  default_source="$(jq_from_json default_source <"$KB_SOURCES")"
-  # Gbrain prints the secret once. It is captured here, never shown, and goes
-  # straight to the secret store.
-  output="$(kb_brain auth register-client "$name" \
-    --grant-types client_credentials --scopes "read write" \
-    --source "$default_source" --federated-read "$default_source" 2>&1)" ||
-    die "the brain refused to register $name: $(printf '%s' "$output" | grep -v 'Secret' | tail -3)"
-  while IFS= read -r line; do
-    case "$line" in
-      *"Client ID:"*) client_id="${line##* }" ;;
-      *"Client Secret:"*) client_secret="${line##* }" ;;
-    esac
-  done <<<"$output"
-  unset output
-  [[ "$client_id" =~ ^gbrain_cl_[0-9a-f]+$ ]] || die "could not read the new client's ID"
-  [[ -n "$client_secret" ]] || die "the brain issued no client secret"
-  store_set "$KB_CLIENT_KEYCHAIN_SERVICE" "$name" "KataBrain ($KB_INSTANCE) client $name" "$client_secret"
-  unset client_secret
+  kb_register_client "$name" "$KB_CLIENT_KEYCHAIN_SERVICE" "$name" "KataBrain ($KB_INSTANCE) client $name"
+  local client_id="$KB_REGISTERED_ID"
   ok "client $client_id registered; its secret is in $(kb_secret_store_name)"
 
   step "Installing the katabrain-memory skill for $(kb_client_title "$target")"
@@ -155,6 +139,33 @@ kb_client_add() {
   ok "$name reads the brain"
 
   next "open $(kb_client_title "$target") and ask it to remember something, e.g. \"remember that my KataBrain is set up\"."
+}
+
+# kb_register_client <name> <store service> <store account> <label>: registers
+# an OAuth client (client_credentials, read and write on the default source)
+# and sets KB_REGISTERED_ID. Gbrain prints the secret once; it is captured
+# here, never shown, and goes straight to the secret store.
+KB_REGISTERED_ID=""
+kb_register_client() {
+  local name="$1" service="$2" account="$3" label="$4"
+  local default_source output client_id="" client_secret="" line
+  default_source="$(jq_from_json default_source <"$KB_SOURCES")"
+  output="$(kb_brain auth register-client "$name" \
+    --grant-types client_credentials --scopes "read write" \
+    --source "$default_source" --federated-read "$default_source" 2>&1)" ||
+    die "the brain refused to register $name: $(printf '%s' "$output" | grep -v 'Secret' | tail -3)"
+  while IFS= read -r line; do
+    case "$line" in
+      *"Client ID:"*) client_id="${line##* }" ;;
+      *"Client Secret:"*) client_secret="${line##* }" ;;
+    esac
+  done <<<"$output"
+  unset output
+  [[ "$client_id" =~ ^gbrain_cl_[0-9a-f]+$ ]] || die "could not read the new client's ID"
+  [[ -n "$client_secret" ]] || die "the brain issued no client secret"
+  store_set "$service" "$account" "$label" "$client_secret"
+  unset client_secret
+  KB_REGISTERED_ID="$client_id"
 }
 
 # kb_install_skill <skill dir> <client dir> <client name>: SKILL.md with this
