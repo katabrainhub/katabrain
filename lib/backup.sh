@@ -139,8 +139,14 @@ kb_backup_run() {
   ( cd "$work" && find . -type f ! -name SHA256SUMS | sort | sed 's#^\./##' | while IFS= read -r f; do kb_sha256 "$f"; done ) \
     > "$work/SHA256SUMS"
 
+  # Names have one-second resolution and sort by time; two backups in the
+  # same second (an update's, then a rollback's) must not share one.
   local file
   file="$dir/katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
+  while [[ -e "$file" ]]; do
+    sleep 1
+    file="$dir/katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
+  done
   ( umask 077
     tar -C "$work" -czf - . |
       openssl enc -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -salt -pass fd:3 -out "$file.partial" \
@@ -341,6 +347,7 @@ kb_restore_test() {
   teardown
   ok "throwaway brain removed"
   (( failed == 0 )) || die "the backup restored, but not completely; see the lines above"
+  printf '%s %s\n' "$(date +%s)" "$file" > "$KB_CONFIG_DIR/restore.tested"
   next "nothing; this backup restores. ./kb restore FILE would put it in place"
 }
 
@@ -384,7 +391,7 @@ kb_restore_live() {
   # A safety copy of what is about to be replaced, while it still exists.
   if (( ! fresh )) && kb_find_docker && kb_brain_running; then
     say "  taking a backup of the current state first"
-    ( kb_backup_run ) || die "could not back up the current state; nothing changed"
+    kb_self backup || die "could not back up the current state; nothing changed"
   fi
 
   if (( fresh )); then

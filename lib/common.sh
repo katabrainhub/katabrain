@@ -19,7 +19,13 @@ ok() { printf '  %s✓%s %s\n' "$KB_GREEN" "$KB_RESET" "$*"; }
 warn() { printf '  %s!%s %s\n' "$KB_YELLOW" "$KB_RESET" "$*" >&2; }
 die() { printf '%serror:%s %s\n' "$KB_RED" "$KB_RESET" "$*" >&2; exit 1; }
 # Every command ends by saying what to do next.
-next() { printf '\n%sNext:%s %s\n' "$KB_BOLD" "$KB_RESET" "$*"; }
+next() { [[ -n "${KB_NESTED:-}" ]] || printf '\n%sNext:%s %s\n' "$KB_BOLD" "$KB_RESET" "$*"; }
+
+# kb_self <command...>: another kb command, run as its own process. A shell
+# function called inside a condition runs with errexit off, so a step that
+# must stop at its first failure (an update's backup, a restore) runs this
+# way; its "Next:" line is left to the command that called it.
+kb_self() { KB_NESTED=1 "$KB_ROOT/kb" "$@"; }
 
 # Prompts read from stdin, so the same code serves a terminal and a test. At
 # the end of input they fail rather than loop on an empty answer.

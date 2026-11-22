@@ -119,7 +119,6 @@ rm -f "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key"
 rm -rf "$STUB_DIR/vol/kbbackup_gbrain-data"
 mkdir -p "$STUB_DIR/vol/kbbackup_gbrain-data" && printf 'newer state\n' > "$STUB_DIR/vol/kbbackup_gbrain-data/marker"
 before="$(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ')"
-sleep 1
 out="$(kb restore --yes "$file" 2>&1)" || die "restore failed: $out"
 [[ -f "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/page.md" && ! -e "$STUB_DIR/vol/kbbackup_gbrain-data/marker" ]] ||
   die "the brain's volume was not replaced"
@@ -134,7 +133,7 @@ ok "restore replaces the volumes, takes a safety backup first, restores missing 
 
 rm -f "$work/config/backups"/*.kbbackup
 printf 'KATABRAIN_BACKUP_KEEP=2\n' >> "$work/config/settings.env"
-for _ in 1 2 3; do kb backup >/dev/null 2>&1 || die "backup failed"; sleep 1; done
+for _ in 1 2 3; do kb backup >/dev/null 2>&1 || die "backup failed"; done
 [[ "$(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ')" == 2 ]] || die "retention did not keep 2"
 ok "retention keeps the newest backups"
 
