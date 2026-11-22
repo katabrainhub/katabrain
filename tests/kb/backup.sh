@@ -73,7 +73,10 @@ done
 grep -qx 'PAGES=12' "$work/open/manifest.env" && grep -qx 'CLIENTS=3' "$work/open/manifest.env" || die "the manifest lacks the counts"
 grep -qx "openai-api-key=$OPENAI" "$work/open/secrets.env" || die "the backup lacks the secrets"
 if grep -q '^backup-passphrase=' "$work/open/secrets.env"; then die "the backup holds its own passphrase"; fi
-tar -tf "$work/open/gbrain-data.tar" | grep -q 'brain-knowledge/page.md' || die "the brain's volume is not in the backup"
+# Listed first: grep -q stops reading early, and under pipefail tar's write
+# error would fail the check.
+listing="$(tar -tf "$work/open/gbrain-data.tar")"
+grep -q 'brain-knowledge/page.md' <<<"$listing" || die "the brain's volume is not in the backup"
 ( cd "$work/open" && { sha256sum -c SHA256SUMS 2>/dev/null || shasum -a 256 -c SHA256SUMS; } >/dev/null ) || die "the checksums do not match"
 ok "the file holds the database, the brain's volume, the settings and the secrets (not its own passphrase), with checksums"
 
