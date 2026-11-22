@@ -161,15 +161,19 @@ kb_cmd_open() {
     die "could not get a login link from the brain"
   [[ "$url" =~ ^http://localhost:[0-9]+/admin/auth/[a-f0-9]{64}$ ]] ||
     die "the brain returned an unexpected login link"
-  step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
   if [[ "$(uname -s)" == Darwin ]]; then
+    step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
     open "$url"
   elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
+    step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
     xdg-open "$url" >/dev/null 2>&1
   else
-    # No browser here (a server, an SSH session): open it from a machine with
-    # one, through a tunnel such as `ssh -L <port>:localhost:<port> <host>`.
+    # No browser here (a server, an SSH session).
+    step "The brain's dashboard: a single-use login link, valid five minutes"
     say "  $url"
+    say "  No browser here: from your own machine, run"
+    say "    ssh -L $KATABRAIN_PORT:localhost:$KATABRAIN_PORT <this host>"
+    say "  then open the link there."
   fi
   next "./kb status"
 }
