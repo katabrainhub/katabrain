@@ -134,5 +134,5 @@ workaround.
 
 ## Already running AlphaClaw or OpenClaw?
 
-This guide sets up a new agent. Adding the brain to an existing AlphaClaw or
-OpenClaw is milestone 5 on the [roadmap](../ROADMAP.md).
+This guide sets up a new agent. To add the brain to one you already run, see
+[integrations/openclaw](../integrations/openclaw/README.md).

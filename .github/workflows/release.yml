@@ -1,0 +1,79 @@
+name: Release
+
+# Publishes the client layer to GHCR when a release tag (v*) is pushed:
+#
+#   ghcr.io/katabrainhub/katabrain-client:<gbrain version>   follows the newest release on that Gbrain
+#   ghcr.io/katabrainhub/katabrain-client:<release tag>      never moves
+#
+# Each architecture is built and tested natively (ubuntu-24.04-arm is free on
+# public repositories), then the two images are joined into one multi-arch tag.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/katabrainhub/katabrain-client
+
+jobs:
+  client:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and test
+        run: |
+          source versions.env
+          scripts/build-image.sh client "$IMAGE:$GBRAIN_VERSION-${{ matrix.arch }}"
+          tests/client/image.sh "$IMAGE:$GBRAIN_VERSION-${{ matrix.arch }}"
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          source versions.env
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$GBRAIN_VERSION-${{ matrix.arch }}"
+
+  publish:
+    needs: client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Join the architectures under the release tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          source versions.env
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          tags=(-t "$IMAGE:$GBRAIN_VERSION")
+          if [[ "$REF_NAME" =~ ^v[0-9] ]]; then tags+=(-t "$IMAGE:$REF_NAME"); fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$IMAGE:$GBRAIN_VERSION-amd64" "$IMAGE:$GBRAIN_VERSION-arm64"
+          docker buildx imagetools inspect "$IMAGE:$GBRAIN_VERSION"

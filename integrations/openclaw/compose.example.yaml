@@ -1,0 +1,42 @@
+# Your OpenClaw service, joined to a KataBrain brain on the same Docker host.
+# Only the parts marked KataBrain matter; keep the rest of your service as it is.
+#
+# Values come from `./kb client add openclaw --name my-agent`. The secret is
+# read from the environment of `docker compose` here; fill it from your secret
+# store, e.g. GBRAIN_CLIENT_SECRET="$(./kb client secret my-agent)" for a local
+# test, never from a file in Git.
+
+services:
+  openclaw:
+    image: your-registry/your-openclaw-image-with-katabrain:your-tag
+    environment:
+      # KataBrain: the thin client's profile, on the persistent volume.
+      GBRAIN_HOME: /data/.katabrain
+      # KataBrain: the brain, as localhost through the relay.
+      GBRAIN_REMOTE_ISSUER_URL: http://localhost:3131/
+      GBRAIN_REMOTE_MCP_URL: http://localhost:3131/mcp
+      GBRAIN_REMOTE_CLIENT_ID: gbrain_cl_replace_me
+      KATABRAIN_BRAIN_RELAY: gbrain:3131
+    secrets:
+      # KataBrain: the client reads /run/secrets/GBRAIN_REMOTE_CLIENT_SECRET
+      # when the environment does not carry the secret.
+      - source: katabrain_client_secret
+        target: GBRAIN_REMOTE_CLIENT_SECRET
+    networks:
+      - default
+      # KataBrain: the brain's network (kb prints its name).
+      - katabrain
+    volumes:
+      - openclaw-data:/data
+
+networks:
+  katabrain:
+    external: true
+    name: katabrain_default
+
+secrets:
+  katabrain_client_secret:
+    environment: GBRAIN_CLIENT_SECRET
+
+volumes:
+  openclaw-data:

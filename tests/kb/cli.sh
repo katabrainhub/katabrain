@@ -215,6 +215,29 @@ grep -q 'auth revoke-client gbrain_cl_' "$STUB_DIR/argv.log" || die "the brain w
 if grep -q '^  codex  ' <<<"$(kb client list 2>&1)"; then die "a revoked client is still listed"; fi
 ok "revoke cuts the client off in the brain first, then removes its secret and skill, and only its own"
 
+# --- an OpenClaw in its own container -----------------------------------------------
+
+: > "$STUB_DIR/argv.log"
+out="$(kb client add openclaw --name home-agent 2>&1)" || die "client add openclaw failed: $out"
+for want in "GBRAIN_REMOTE_ISSUER_URL=http://localhost:3999/" "GBRAIN_REMOTE_MCP_URL=http://localhost:3999/mcp" \
+    "GBRAIN_REMOTE_CLIENT_ID=gbrain_cl_" "KATABRAIN_BRAIN_RELAY=gbrain:3999" "the brain's, kbtest_default" \
+    "./kb client secret home-agent"; do
+  grep -qF "$want" <<<"$out" || die "the OpenClaw instructions lack '$want': $out"
+done
+if grep -q 'client-secret-TESTONLY-home-agent' <<<"$out"; then die "client add printed the secret unasked"; fi
+grep -qx 'KATABRAIN_CLIENT_TARGET=openclaw' "$work/config/clients/home-agent/client.env" || die "the target was not recorded"
+[[ "$(kb client secret home-agent 2>/dev/null)" == client-secret-TESTONLY-home-agent ]] ||
+  die "client secret did not print the OpenClaw client's secret"
+out="$(kb client secret claude-code 2>&1)" && die "client secret revealed a terminal's secret"
+grep -q 'nothing to copy' <<<"$out" || die "refusing a terminal's secret was not explained: $out"
+assert_no_secret_in_argv client-secret-TESTONLY-home-agent
+grep -q '^  home-agent  (OpenClaw, in its own container, active)' <<<"$(kb client list 2>&1)" ||
+  die "list does not show the OpenClaw client"
+kb client revoke home-agent >/dev/null 2>&1 || die "revoking the OpenClaw client failed"
+[[ ! -e "$work/config/clients/home-agent" && ! -e "$STUB_DIR/keychain/com.katabrain.kbtest.clients__home-agent" ]] ||
+  die "revoke left the OpenClaw client behind"
+ok "an OpenClaw client gets its own credential and instructions; its secret prints only on request; revoke removes it"
+
 # --- other secret stores ------------------------------------------------------------
 
 answers() { printf '%s\n' you/knowledge main "$PAT" "$OPENAI" "$ANTHROPIC"; }

@@ -46,6 +46,7 @@ tests/kb/compose.sh             # compose.yaml rendered by the real Compose
 tests/client/static.sh
 tests/gbrain/static.sh
 scripts/build-image.sh gbrain katabrain/gbrain:dev && tests/gbrain/image.sh katabrain/gbrain:dev
+scripts/build-image.sh client katabrain/client:dev && tests/client/image.sh katabrain/client:dev
 ```
 
 To try a change end to end without touching the brain you already run, give

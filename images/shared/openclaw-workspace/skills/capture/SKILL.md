@@ -22,7 +22,7 @@ any language. The brain is the user's memory; your session memory is not.
 Make exactly one exec request with the allowlisted absolute path:
 
 ```bash
-/opt/gbrain/bin/gbrain capture "<concise, self-contained statement>" --json
+{{GBRAIN}} capture "<concise, self-contained statement>" --json
 ```
 
 - Write the content so it stands alone later: who, what, when. Resolve

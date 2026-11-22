@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#
+# /opt/katabrain/bin/gbrain: Gbrain's thin client, at the release the brain
+# runs. Configure it with GBRAIN_HOME and the GBRAIN_REMOTE_* variables
+# (integrations/openclaw/README.md); the secret may instead be the file
+# /run/secrets/GBRAIN_REMOTE_CLIENT_SECRET.
+#
+# The brain's OAuth issuer must be https:// or http://localhost:<port>. When
+# the brain runs in another container on this Docker host, set
+# KATABRAIN_BRAIN_RELAY to its Compose name and port (gbrain:3131): the first
+# call starts a relay that makes it localhost:<port> here, in its own session
+# so it outlives the call, and later calls reuse it. With an https brain, leave
+# KATABRAIN_BRAIN_RELAY unset.
+
+set -euo pipefail
+
+readonly KATABRAIN_DIR="${KATABRAIN_DIR:-/opt/katabrain}"
+
+# The client secret may come as a Compose secret file instead of the
+# environment, so an existing entrypoint needs no change.
+secret_file="${KATABRAIN_SECRETS_DIR:-/run/secrets}/GBRAIN_REMOTE_CLIENT_SECRET"
+if [[ -z "${GBRAIN_REMOTE_CLIENT_SECRET:-}" && -r "$secret_file" ]]; then
+  GBRAIN_REMOTE_CLIENT_SECRET="$(<"$secret_file")"
+  export GBRAIN_REMOTE_CLIENT_SECRET
+fi
+
+listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+if [[ -n "${KATABRAIN_BRAIN_RELAY:-}" ]]; then
+  port="${KATABRAIN_BRAIN_RELAY##*:}"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || { echo "katabrain: KATABRAIN_BRAIN_RELAY must be <host>:<port>" >&2; exit 64; }
+  if ! listening "$port"; then
+    command -v node >/dev/null || { echo "katabrain: the brain relay needs node in this image" >&2; exit 64; }
+    log="${TMPDIR:-/tmp}/katabrain-relay.log"
+    if command -v setsid >/dev/null; then
+      setsid node "$KATABRAIN_DIR/lib/brain-relay.js" >>"$log" 2>&1 </dev/null &
+    else
+      nohup node "$KATABRAIN_DIR/lib/brain-relay.js" >>"$log" 2>&1 </dev/null &
+    fi
+    for _ in $(seq 1 50); do
+      listening "$port" && break
+      sleep 0.1
+    done
+    listening "$port" || { echo "katabrain: the brain relay did not start; see $log" >&2; exit 1; }
+  fi
+fi
+
+exec "$KATABRAIN_DIR/bin/gbrain-thin" "$@"

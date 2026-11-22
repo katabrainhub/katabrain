@@ -21,13 +21,13 @@ about you. Query first, then answer from what the brain returns.
 Make exactly one exec request with the allowlisted absolute path:
 
 ```bash
-/opt/gbrain/bin/gbrain query "<the user's question>" --json
+{{GBRAIN}} query "<the user's question>" --json
 ```
 
 For an exact phrase, name or identifier, use search instead:
 
 ```bash
-/opt/gbrain/bin/gbrain search "<exact terms>" --json
+{{GBRAIN}} search "<exact terms>" --json
 ```
 
 Use `get <slug> --json` only for a slug you already have. Never use

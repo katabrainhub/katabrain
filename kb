@@ -34,6 +34,7 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb agent pair               let your Telegram account talk to the agent
   ./kb notify schedule [HH:MM]  a morning summary and alerts in Telegram, from this machine
   ./kb client add <terminal>    claude-code, codex or copilot: its own credential and the memory skill
+  ./kb client add openclaw      an OpenClaw or AlphaClaw in its own container (integrations/openclaw)
   ./kb client list              the terminals with access, as the brain sees them
   ./kb client revoke <name>     cut one terminal off; the others keep working
   ./kb status                   what is running and how the brain is doing

@@ -1,0 +1,9 @@
+# Your existing OpenClaw or AlphaClaw image, with the KataBrain client layer.
+#
+# The only KataBrain line is the COPY. Pin the tag to the brain's Gbrain
+# release (versions.env in the KataBrain checkout) and, for a reproducible
+# build, its digest: ghcr.io/katabrainhub/katabrain-client:<version>@sha256:…
+
+FROM your-registry/your-openclaw-image:your-tag
+
+COPY --from=ghcr.io/katabrainhub/katabrain-client:0.60.753.0 /opt/katabrain /opt/katabrain

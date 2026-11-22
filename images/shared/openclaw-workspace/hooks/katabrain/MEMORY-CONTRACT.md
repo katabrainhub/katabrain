@@ -15,7 +15,7 @@ a person, project, decision, fact or past conversation, make exactly one exec
 request:
 
 ```bash
-/opt/gbrain/bin/gbrain query "<the question>" --json
+{{GBRAIN}} query "<the question>" --json
 ```
 
 Use `search "<terms>" --json` instead when the user gave an exact phrase, name
@@ -42,7 +42,7 @@ When the user asks for something to be remembered, saved or noted, make
 exactly one exec request:
 
 ```bash
-/opt/gbrain/bin/gbrain capture "<content>" --json
+{{GBRAIN}} capture "<content>" --json
 ```
 
 Report success only when Gbrain returns one, with the slug it gave. Never write
@@ -50,7 +50,7 @@ user knowledge to `workspace/memory/` or `MEMORY.md` as a fallback.
 
 #### Both directions
 
-- Always use the absolute path `/opt/gbrain/bin/gbrain`; it is the only
+- Always use the absolute path `{{GBRAIN}}`; it is the only
   command on the exec allowlist. A bare `gbrain` waits for an approval that a
   chat channel cannot give, then times out.
 - Make exactly one exec request. No discovery or diagnostics first: no
