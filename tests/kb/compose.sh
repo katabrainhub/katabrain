@@ -18,7 +18,8 @@ render() {
     set +a
     export COMPOSE_PROJECT_NAME=kbconfigcheck KATABRAIN_PORT=3999 KATABRAIN_CONFIG_DIR="/tmp/kb config"
     local v
-    for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT; do
+    for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT \
+        SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET; do
       export "KATABRAIN_SECRET_$v=placeholder-$v"
     done
     docker compose -f "$root/compose.yaml" config --format json "$@"
@@ -59,5 +60,22 @@ ok "every container and volume is labeled as kb's"
   die "the brain must listen on the port its public URL names, inside and out"
 [[ "$(q '.services.gbrain.pull_policy')" == never ]] || die "the brain image must never be pulled"
 ok "the brain's issuer URL works inside and outside its container"
+
+# The agent, with its profile on.
+config="$(COMPOSE_PROFILES=agent KATABRAIN_AGENT_PORT=3998 render)"
+[[ "$(q '.services.agent.networks | keys | join(",")')" == default ]] ||
+  die "the agent must be on the default network only, never the one Postgres is on"
+[[ "$(q '.services.agent.ports | map(.host_ip) | unique | join(",")')" == 127.0.0.1 ]] ||
+  die "the agent must publish on 127.0.0.1 only"
+[[ "$(q '.services.agent.secrets | map(.target) | sort | join(",")')" == \
+   GBRAIN_REMOTE_CLIENT_SECRET,OPENCLAW_GATEWAY_TOKEN,SETUP_PASSWORD,WEBHOOK_TOKEN ]] ||
+  die "the agent's secrets changed: $(q '.services.agent.secrets | map(.target) | join(",")')"
+[[ "$(q '.services.agent.environment.KATABRAIN_BRAIN_RELAY')" == gbrain:3999 &&
+   "$(q '.services.agent.environment.GBRAIN_REMOTE_ISSUER_URL')" == http://localhost:3999/ ]] ||
+  die "the agent must reach the brain as http://localhost:<brain port> through its relay"
+if q '.services.agent.environment | to_entries[] | .value' | grep -q placeholder-; then
+  die "a secret leaked into the agent's environment"
+fi
+ok "the agent: loopback only, off the database network, its four secrets as files, the brain through its relay"
 
 echo "all compose checks passed"

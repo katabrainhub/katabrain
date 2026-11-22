@@ -22,7 +22,7 @@ readonly SOURCES_FILE="${GBRAIN_SOURCES_FILE:-/etc/katabrain/sources.json}"
 
 # Credentials arrive as Compose secrets (files in /run/secrets) or, for anyone
 # running the image by hand, as plain environment variables.
-# shellcheck source=secrets.sh
+# shellcheck source=../shared/secrets.sh
 source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
 katabrain_load_secrets || exit 64
 

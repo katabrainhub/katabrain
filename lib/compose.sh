@@ -49,6 +49,9 @@ kb_require_docker() {
 kb_compose_env() {
   export COMPOSE_PROJECT_NAME="$KB_INSTANCE"
   export KATABRAIN_CONFIG_DIR="$KB_CONFIG_DIR"
+  if [[ "${KATABRAIN_AGENT:-}" == yes ]]; then
+    export COMPOSE_PROFILES=agent
+  fi
   local key
   for key in "${KB_PIN_KEYS[@]}" "${KB_SETTING_KEYS[@]}"; do
     export "${key?}"
@@ -96,6 +99,10 @@ kb_guard_foreign_project() {
 
 kb_brain_container() {
   printf '%s-gbrain-1' "$KB_INSTANCE"
+}
+
+kb_agent_container() {
+  printf '%s-agent-1' "$KB_INSTANCE"
 }
 
 kb_brain_running() {

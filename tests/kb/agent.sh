@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+#
+# kb with the Telegram agent, against the stubs in tests/kb/stubs: setup asks
+# for the bot and an empty workspace repository, `kb up` registers the agent's
+# own client, starts it, onboards AlphaClaw through its API and finishes it,
+# and `kb agent pair` approves the owner's Telegram account. No secret may reach
+# a command line on the way.
+
+set -Eeuo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+stubs="$root/tests/kb/stubs"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+ok() { printf 'ok   %s\n' "$*"; }
+die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+export STUB_DIR="$work/stub"
+mkdir -p "$STUB_DIR"
+
+readonly PAT="github_pat_TESTONLY0000000000000000000000"
+readonly OPENAI="sk-proj-TESTONLY000000000000000000"
+readonly ANTHROPIC="sk-ant-api03-TESTONLY000000000000000"
+readonly BOT="123456789:TESTONLY_telegram_token_000000000000"
+readonly AGENT_PAT="github_pat_TESTONLY1111111111111111111111"
+
+kb() {
+  env NO_COLOR=1 \
+    KATABRAIN_INSTANCE=kbagent \
+    KATABRAIN_CONFIG_DIR="$work/config" \
+    KATABRAIN_KEYSTORE=keychain \
+    KATABRAIN_SECURITY_BIN="$stubs/security" \
+    KATABRAIN_CURL_BIN="$stubs/curl" \
+    KATABRAIN_DOCKER_BIN="$stubs/docker" \
+    KATABRAIN_PORT=3999 KATABRAIN_AGENT_PORT=3998 \
+    "$root/kb" "$@"
+}
+keychain() { cat "$STUB_DIR/keychain/com.katabrain.kbagent__$1"; }
+assert_no_secret_in_argv() {
+  local value
+  for value in "$PAT" "$OPENAI" "$ANTHROPIC" "$BOT" "$AGENT_PAT" "$@"; do
+    if grep -Fq -- "$value" "$STUB_DIR/argv.log" 2>/dev/null; then
+      die "a secret reached a command line: $(grep -F -- "$value" "$STUB_DIR/argv.log" | head -1 | cut -c1-60)..."
+    fi
+  done
+}
+
+# --- setup ---------------------------------------------------------------------------
+
+answers() { printf '%s\n' you/knowledge main "$PAT" "$OPENAI" "$ANTHROPIC" "$BOT" "$@"; }
+
+out="$(answers you/knowledge | kb setup 2>&1)" && die "setup accepted the knowledge repository as the agent's workspace"
+grep -q 'must be a different repository' <<<"$out" || die "the shared repository was not explained: $out"
+rm -rf "$work/config" "$STUB_DIR/keychain"
+
+out="$(answers you/agent-repo "$AGENT_PAT" | kb setup 2>&1)" && die "setup accepted a workspace repository with commits"
+grep -q 'needs an empty repository' <<<"$out" || die "the non-empty repository was not explained: $out"
+rm -rf "$work/config" "$STUB_DIR/keychain"
+ok "the agent's workspace must be its own, empty repository"
+
+out="$(answers you/agent-workspace "$AGENT_PAT" "" | kb setup 2>&1)" || die "setup with the agent failed: $out"
+settings="$work/config/settings.env"
+for want in KATABRAIN_AGENT=yes KATABRAIN_AGENT_REPO=you/agent-workspace KATABRAIN_TELEGRAM_BOT=kb_test_bot \
+    KATABRAIN_AGENT_MODEL=anthropic/claude-sonnet-5-5 KATABRAIN_AGENT_PORT=3998; do
+  grep -qx "$want" "$settings" || die "settings lack $want: $(cat "$settings")"
+done
+[[ "$(keychain telegram-bot-token)" == "$BOT" && "$(keychain agent-github-pat)" == "$AGENT_PAT" ]] ||
+  die "the agent's tokens are not in the store"
+for name in setup-password gateway-token webhook-token; do
+  [[ "$(keychain "$name")" =~ ^[0-9a-f]{48,64}$ ]] || die "$name was not generated"
+done
+grep -q 'bot@kb_test_bot\|bot @kb_test_bot' <<<"$out" || die "setup did not name the bot: $out"
+assert_no_secret_in_argv
+ok "setup checks the bot with Telegram and the workspace with GitHub, without a token on any command line"
+
+# --- up ---------------------------------------------------------------------------------
+
+: > "$STUB_DIR/docker-env.log"
+out="$(kb up 2>&1)" || die "kb up failed: $out"
+grep -qx "KATABRAIN_AGENT_CLIENT_ID=$(grep -m1 . "$STUB_DIR/registered")" "$settings" ||
+  die "the agent's client ID was not recorded"
+[[ "$(keychain agent-client-secret)" == client-secret-TESTONLY-telegram-agent ]] ||
+  die "the agent's client secret is not in the store"
+grep -q 'auth register-client telegram-agent' "$STUB_DIR/argv.log" || die "the agent was not registered as its own client"
+ok "kb up registers the agent as its own OAuth client, secret in the store"
+
+grep -q '^profiles=agent$' "$STUB_DIR/docker-env.log" || die "Compose ran without the agent profile"
+for var in SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET; do
+  grep -qx "KATABRAIN_SECRET_$var" "$STUB_DIR/docker-env.log" || die "the agent's $var did not reach Compose"
+done
+if grep -qx 'KATABRAIN_SECRET_TELEGRAM_BOT_TOKEN\|KATABRAIN_SECRET_AGENT_GITHUB_PAT' "$STUB_DIR/docker-env.log"; then
+  die "onboarding-only tokens became container secrets"
+fi
+ok "the agent's container gets its four secrets through Compose, and nothing more"
+
+onboard="$(cat "$STUB_DIR/onboard.json")"
+for want in "\"ANTHROPIC_API_KEY\",\"value\":\"$ANTHROPIC\"" "\"GITHUB_TOKEN\",\"value\":\"$AGENT_PAT\"" \
+    '"GITHUB_WORKSPACE_REPO","value":"you/agent-workspace"' "\"TELEGRAM_BOT_TOKEN\",\"value\":\"$BOT\"" \
+    '"modelKey":"anthropic/claude-sonnet-5-5"'; do
+  [[ "$onboard" == *"$want"* ]] || die "the onboarding request lacks $want"
+done
+node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$STUB_DIR/onboard.json" 2>/dev/null ||
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$STUB_DIR/onboard.json" ||
+  die "the onboarding request is not valid JSON"
+if [[ "$onboard" == *"$PAT"* ]]; then die "the knowledge token was sent to the agent"; fi
+assert_no_secret_in_argv "$(keychain setup-password)" client-secret-TESTONLY-telegram-agent
+prepare_line="$(grep -n 'katabrain-agent-prepare' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1)"
+onboard_line="$(grep -n 'api/onboard$' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1 || true)"
+[[ -n "$prepare_line" && -n "$onboard_line" ]] && (( prepare_line < onboard_line )) ||
+  die "the credential store was not prepared before onboarding"
+ok "onboarding sends AlphaClaw the model key, the workspace token and the bot token, as its wizard does"
+
+grep -q 'exec -T agent katabrain-agent-finish' "$STUB_DIR/argv.log" || die "the agent was not finished"
+grep -q 'compose .*restart agent' "$STUB_DIR/argv.log" || die "a changed session bootstrap did not restart the agent"
+grep -q 'exec -T agent katabrain-agent-finish --settle' "$STUB_DIR/argv.log" || die "the agent was not settled after its restart"
+grep -q 'Next: ./kb agent pair' <<<"$out" || die "kb up must point at pairing next: $out"
+ok "kb up finishes the agent, restarts it for the new bootstrap, and points at pairing"
+
+: > "$STUB_DIR/argv.log"
+out="$(kb up 2>&1)" || die "a second kb up failed: $out"
+if grep -q 'register-client' "$STUB_DIR/argv.log"; then die "a second kb up registered the agent again"; fi
+grep -q 'the agent is onboarded' <<<"$out" || die "a second kb up onboarded again: $out"
+ok "a second kb up neither re-registers nor re-onboards"
+
+# --- pair ---------------------------------------------------------------------------------
+
+printf 'ABC123\t4242\tTest User @tester\n' > "$STUB_DIR/pairing"
+out="$(printf 'n\n' | kb agent pair 2>&1)" && die "pairing went ahead without a yes"
+[[ ! -f "$STUB_DIR/approved" ]] || die "a request was approved without a yes"
+out="$(printf 'y\n' | kb agent pair 2>&1)" || die "pairing failed: $out"
+grep -q 'Message from Test User @tester (Telegram id 4242)' <<<"$out" || die "pairing did not show who asked: $out"
+[[ "$(cat "$STUB_DIR/approved")" == "ABC123 4242" ]] || die "the wrong code or approver was passed: $(cat "$STUB_DIR/approved")"
+checkpoint_line="$(grep -n 'katabrain-agent-finish --checkpoint' "$STUB_DIR/argv.log" | tail -1 | cut -d: -f1 || true)"
+approve_line="$(grep -n 'katabrain-agent-pair approve' "$STUB_DIR/argv.log" | tail -1 | cut -d: -f1 || true)"
+[[ -n "$checkpoint_line" && -n "$approve_line" ]] && (( checkpoint_line < approve_line )) ||
+  die "the agent's own pending changes were not set apart before pairing"
+grep -qx 'KATABRAIN_TELEGRAM_CHAT_ID=4242' "$settings" || die "the chat ID was not recorded"
+ok "pairing shows who wrote, approves only on a yes, and records the chat for notifications"
+
+echo "all agent checks passed"

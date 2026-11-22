@@ -23,7 +23,7 @@ STUB
 chmod +x "$work/selfcheck"
 
 run() {
-  env -i PATH="$PATH" HOME="$work" \
+  env -i PATH="$PATH" HOME="$work" KATABRAIN_LIB_DIR="$root/images/shared" KATABRAIN_SECRETS_DIR="$work/no-secrets" \
     KATABRAIN_SELFCHECK_BIN="$work/selfcheck" \
     KATABRAIN_CRON_FILE="$work/cron" \
     KATABRAIN_SELFCHECK_LOG="$work/selfcheck.log" \

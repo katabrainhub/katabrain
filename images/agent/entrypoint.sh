@@ -26,6 +26,31 @@ log() {
   printf '[katabrain-entrypoint] %s\n' "$*"
 }
 
+# --- Secrets and the brain relay ---------------------------------------------
+#
+# Credentials arrive as Compose secrets (files in /run/secrets). Exported here,
+# AlphaClaw and the gateway it spawns inherit them: the setup password, the
+# gateway and webhook tokens, and the agent's own Gbrain client secret, which
+# the thin client reads on every call. A secret that contradicts the
+# environment is a configuration error, so it stops the boot.
+
+# shellcheck source=../shared/secrets.sh
+source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
+katabrain_load_secrets || exit 64
+
+# The brain's OAuth issuer is http://localhost:<port>, so the thin client must
+# reach it under that name; the relay forwards that one port to the brain over
+# the Compose network. It is restarted if it exits, and tini reaps it.
+if [[ -n "${KATABRAIN_BRAIN_RELAY:-}" ]]; then
+  log "starting the brain relay to $KATABRAIN_BRAIN_RELAY"
+  (
+    while :; do
+      node "${KATABRAIN_RELAY_JS:-/usr/local/lib/katabrain/brain-relay.js}"
+      sleep 2
+    done
+  ) &
+fi
+
 # --- Keep the health log bounded --------------------------------------------
 
 if [[ -f "$SELFCHECK_LOG" ]]; then

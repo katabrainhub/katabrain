@@ -32,6 +32,34 @@ in_image 'test -x /usr/local/bin/agent-selfcheck && test -x /usr/local/bin/katab
   die "selfcheck or entrypoint missing"
 ok "pristine runtime tree; selfcheck and entrypoint installed"
 
+in_image 'test -x /usr/local/bin/katabrain-agent-finish && test -x /usr/local/bin/katabrain-agent-pair &&
+  test -x /usr/local/bin/katabrain-agent-prepare && test -f /usr/local/lib/katabrain/prepare-auth-store.mjs &&
+  grep -q katabrain_load_secrets /usr/local/lib/katabrain/secrets.sh &&
+  node --check /usr/local/lib/katabrain/brain-relay.js' ||
+  die "finish, pair, the secrets loader or the brain relay is missing"
+sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+for f in hooks/katabrain/MEMORY-CONTRACT.md skills/capture/SKILL.md skills/query/SKILL.md; do
+  [[ "$(in_image "sha256sum /opt/katabrain/workspace/$f" | cut -d' ' -f1)" == "$(sha < "$root/images/agent/workspace/$f")" ]] ||
+    die "the image's workspace/$f differs from the repository's"
+done
+ok "finish, pair, the brain relay and the reviewed workspace files are installed"
+
+# The entrypoint loads Compose secrets and starts the relay; the relay answers
+# on localhost with the brain's port (no brain behind it here, so the
+# connection is accepted, then closed).
+secrets_dir="$(mktemp -d)"
+trap 'rm -rf "$secrets_dir"' EXIT
+printf 'test-setup-password-0000000000000' > "$secrets_dir/SETUP_PASSWORD"
+chmod 0755 "$secrets_dir"; chmod 0644 "$secrets_dir"/*
+out="$(docker run --rm -v "$secrets_dir:/run/secrets:ro" -e KATABRAIN_BRAIN_RELAY=gbrain:3131 \
+  -e KATABRAIN_SELFCHECK_BIN=/bin/true "$image" bash -c '
+    echo "secret=$SETUP_PASSWORD"
+    for i in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/3131) 2>/dev/null && { echo relay-listening; exit 0; }; sleep 0.1; done
+    echo relay-missing' 2>&1)"
+grep -qx 'secret=test-setup-password-0000000000000' <<<"$out" && grep -qx relay-listening <<<"$out" ||
+  die "the entrypoint did not load the secret and start the relay: $out"
+ok "the entrypoint loads Compose secrets and starts the brain relay on localhost"
+
 env_dump="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image")"
 for want in ALPHACLAW_ROOT_DIR=/data GBRAIN_HOME=/data "GBRAIN_VERSION=$GBRAIN_VERSION" "OPENCLAW_VERSION=$OPENCLAW_VERSION"; do
   grep -Fxq "$want" <<<"$env_dump" || die "image environment lacks $want"

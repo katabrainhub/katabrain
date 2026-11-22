@@ -6,9 +6,9 @@ on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphacla
 Codex, Copilot CLI) that capture to and recall from the same brain.
 
 > **Status: work in progress.** This repository is being extracted from a
-> deployment that runs in production on one Mac mini. The brain and the
-> Claude Code, Codex and Copilot CLI clients work today on macOS and Linux;
-> the Telegram agent follows. See [ROADMAP.md](ROADMAP.md).
+> deployment that runs in production on one Mac mini. The brain, the Telegram
+> agent and the Claude Code, Codex and Copilot CLI clients work today on macOS
+> and Linux. See [ROADMAP.md](ROADMAP.md).
 
 ## Quickstart (macOS or Linux: the brain and your terminals)
 
@@ -24,7 +24,9 @@ git clone https://github.com/katabrainhub/katabrain.git && cd katabrain
 ./kb client add claude-code    # or codex, or copilot: each gets its own credential and the memory skill
 ```
 
-Then ask your terminal to remember something. `./kb status` shows what is
+Then ask your terminal to remember something. For the Telegram agent, run
+`./kb setup` without `--brain-only`, then `./kb up` and `./kb agent pair`:
+[docs/telegram-agent.md](docs/telegram-agent.md). `./kb status` shows what is
 running, `./kb open brain` opens the brain's dashboard, and `./kb help` lists
 the rest. Every command ends by printing the next step.
 

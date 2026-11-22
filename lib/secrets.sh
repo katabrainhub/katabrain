@@ -98,7 +98,7 @@ store_has() {
 # secret kb stores fits.
 store_set() {
   local service="$1" account="$2" label="$3" value="$4"
-  [[ "$value" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || die "refusing to store a $account with unexpected characters"
+  [[ "$value" =~ ^[A-Za-z0-9._~+/=:-]+$ ]] || die "refusing to store a $account with unexpected characters"
   case "$KB_SECRET_STORE" in
     keychain)
       printf 'add-generic-password -U -s "%s" -a "%s" -l "%s" -w "%s"\n' \
@@ -137,19 +137,34 @@ store_delete() {
 
 # --- Catalog ----------------------------------------------------------------------
 #
-# name | how it is obtained | the Compose variable it fills | what it is
+# name | how it is obtained | the Compose variable it fills (- for none) |
+# what it is | the part that needs it (brain, agent)
+#
 # The database URL is not stored: it is built from the Postgres password, so
-# the two can never disagree.
+# the two can never disagree. The agent's provider key, bot token and
+# workspace token reach AlphaClaw once, through its onboarding, and AlphaClaw
+# keeps them in its own volume; they are no Compose secrets.
 
 readonly KB_SECRETS=(
-  "openai-api-key|ask|KATABRAIN_SECRET_OPENAI_API_KEY|OpenAI API key (embeddings)"
-  "anthropic-api-key|ask|KATABRAIN_SECRET_ANTHROPIC_API_KEY|Anthropic API key (the dream cycle and query expansion)"
-  "github-pat|ask|KATABRAIN_SECRET_GITHUB_PAT|GitHub token for the knowledge repository"
-  "admin-token|generate|KATABRAIN_SECRET_ADMIN_TOKEN|the brain's admin token (/admin and client registration)"
-  "postgres-password|generate|KATABRAIN_SECRET_POSTGRES_PASSWORD|the database password"
+  "openai-api-key|ask|KATABRAIN_SECRET_OPENAI_API_KEY|OpenAI API key (embeddings)|brain"
+  "anthropic-api-key|ask|KATABRAIN_SECRET_ANTHROPIC_API_KEY|Anthropic API key (the dream cycle, query expansion and the agent)|brain"
+  "github-pat|ask|KATABRAIN_SECRET_GITHUB_PAT|GitHub token for the knowledge repository|brain"
+  "admin-token|generate|KATABRAIN_SECRET_ADMIN_TOKEN|the brain's admin token (/admin and client registration)|brain"
+  "postgres-password|generate|KATABRAIN_SECRET_POSTGRES_PASSWORD|the database password|brain"
+  "telegram-bot-token|ask|-|Telegram bot token (from @BotFather)|agent"
+  "agent-github-pat|ask|-|GitHub token for the agent's workspace repository|agent"
+  "setup-password|generate|KATABRAIN_SECRET_SETUP_PASSWORD|the agent dashboard's password|agent"
+  "gateway-token|generate|KATABRAIN_SECRET_GATEWAY_TOKEN|the agent gateway's token|agent"
+  "webhook-token|generate|KATABRAIN_SECRET_WEBHOOK_TOKEN|the agent's webhook token|agent"
+  "agent-client-secret|register|KATABRAIN_SECRET_AGENT_CLIENT_SECRET|the agent's own brain credential|agent"
 )
 
-secret_field() { # secret_field <name> <1-4>
+# The secrets this instance uses: the brain's, plus the agent's when it has one.
+kb_secret_in_use() {
+  [[ "$(secret_field "$1" 5)" == brain || "${KATABRAIN_AGENT:-}" == yes ]]
+}
+
+secret_field() { # secret_field <name> <1-5>
   local entry
   for entry in "${KB_SECRETS[@]}"; do
     if [[ "${entry%%|*}" == "$1" ]]; then
@@ -173,8 +188,8 @@ secret_generate() {
   case "$1" in
     # Gbrain wants 32+ of [A-Za-z0-9_-]; hex also needs no escaping inside
     # the database URL.
-    admin-token) openssl rand -hex 32 ;;
-    postgres-password) openssl rand -hex 24 ;;
+    admin-token|gateway-token|webhook-token) openssl rand -hex 32 ;;
+    postgres-password|setup-password) openssl rand -hex 24 ;;
     *) return 1 ;;
   esac
 }
@@ -184,9 +199,11 @@ secret_shape() {
   case "$1" in
     openai-api-key) [[ "$2" =~ ^sk-[A-Za-z0-9_-]{20,}$ ]] ;;
     anthropic-api-key) [[ "$2" =~ ^sk-ant-[A-Za-z0-9_-]{20,}$ ]] ;;
-    github-pat) [[ "$2" =~ ^(github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,})$ ]] ;;
-    admin-token) [[ "$2" =~ ^[A-Za-z0-9_-]{32,}$ ]] ;;
-    postgres-password) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
+    github-pat|agent-github-pat) [[ "$2" =~ ^(github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,})$ ]] ;;
+    telegram-bot-token) [[ "$2" =~ ^[0-9]{5,}:[A-Za-z0-9_-]{30,}$ ]] ;;
+    admin-token|gateway-token|webhook-token) [[ "$2" =~ ^[A-Za-z0-9_-]{32,}$ ]] ;;
+    postgres-password|setup-password) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
+    agent-client-secret) [[ "$2" =~ ^[A-Za-z0-9_.~-]{16,}$ ]] ;;
     *) return 1 ;;
   esac
 }
@@ -260,6 +277,50 @@ check_github_pat() {
   esac
 }
 
+# check_telegram_token <token>: getMe answers with the bot's username, kept in
+# KB_TELEGRAM_BOT. The token is part of the URL, so the URL reaches curl as
+# its config on stdin (-K -), never on its command line.
+KB_TELEGRAM_BOT=""
+check_telegram_token() {
+  local body code
+  body="$(mktemp)"
+  code="$(printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$1" |
+    "$KB_CURL_BIN" -sS -o "$body" -w '%{http_code}' --max-time 20 -K - 2>/dev/null)" || code=000
+  KB_LAST_BODY="$(cat "$body")"
+  rm -f "$body"
+  case "$code" in
+    200) ;;
+    401|404) KB_CHECK_PROBLEM="Telegram does not know this token"; return 1 ;;
+    *) classify_status "$code"; return $? ;;
+  esac
+  KB_TELEGRAM_BOT="$(sed -n 's/.*"username"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_]*\)".*/\1/p' <<<"$KB_LAST_BODY")"
+  [[ -n "$KB_TELEGRAM_BOT" ]] || { KB_CHECK_PROBLEM="Telegram answered without a bot username"; return 2; }
+}
+
+# check_agent_repo <token> <owner/repo>: AlphaClaw starts the agent's workspace
+# in an existing, EMPTY repository, so it must be visible, writable and have
+# no commits yet.
+check_agent_repo() {
+  local token="$1" repo="$2"
+  http_get "https://api.github.com/repos/$repo" < <(github_headers "$token")
+  case "$KB_LAST_STATUS" in
+    200) ;;
+    401) KB_CHECK_PROBLEM="GitHub rejected the token"; return 1 ;;
+    403|404) KB_CHECK_PROBLEM="the token cannot see $repo (create it first, empty, and grant the token access to it)"; return 1 ;;
+    *) classify_status "$KB_LAST_STATUS"; return $? ;;
+  esac
+  if ! grep -Eq '"push"[[:space:]]*:[[:space:]]*true' <<<"$KB_LAST_BODY"; then
+    KB_CHECK_PROBLEM="your GitHub account cannot push to $repo"
+    return 1
+  fi
+  http_get "https://api.github.com/repos/$repo/commits?per_page=1" < <(github_headers "$token")
+  case "$KB_LAST_STATUS" in
+    409) return 0 ;;
+    200) KB_CHECK_PROBLEM="$repo already has commits; the agent's workspace needs an empty repository (no README)"; return 1 ;;
+    *) classify_status "$KB_LAST_STATUS"; return $? ;;
+  esac
+}
+
 # --- Compose ------------------------------------------------------------------------
 
 # Exports every Compose secret variable. Call it only in the subshell that runs
@@ -268,7 +329,13 @@ kb_export_compose_secrets() {
   local name var value
   while IFS= read -r name; do
     var="$(secret_field "$name" 3)"
-    value="$(secret_get "$name")" || die "the $name secret is missing; run: ./kb setup --brain-only"
+    [[ "$var" != - ]] && kb_secret_in_use "$name" || continue
+    if ! value="$(secret_get "$name")"; then
+      # kb up registers these itself, after the brain is up, before the
+      # agent starts; until then no container needs them.
+      [[ "$(secret_field "$name" 2)" == register ]] && continue
+      die "the $name secret is missing; run: ./kb setup"
+    fi
     export "$var=$value"
   done < <(secret_names)
   export KATABRAIN_SECRET_DATABASE_URL="postgresql://gbrain:${KATABRAIN_SECRET_POSTGRES_PASSWORD}@postgres:5432/gbrain?sslmode=disable"
@@ -285,8 +352,11 @@ kb_cmd_secrets() {
       step "Secrets for instance $KB_INSTANCE, in $(kb_secret_store_name)"
       local name
       while IFS= read -r name; do
+        kb_secret_in_use "$name" || continue
         if secret_has "$name"; then
           ok "$name  ${KB_DIM}$(secret_field "$name" 4)${KB_RESET}"
+        elif [[ "$(secret_field "$name" 2)" == register ]]; then
+          say "  - $name  ${KB_DIM}$(secret_field "$name" 4); ./kb up registers it${KB_RESET}"
         else
           warn "$name is missing  ($(secret_field "$name" 4))"
         fi
@@ -308,8 +378,14 @@ kb_rotate_secret() {
     postgres-password)
       die "the database password cannot be rotated yet: Postgres keeps the old one in its data volume (milestone 6)"
       ;;
-    admin-token)
-      value="$(secret_generate admin-token)"
+    admin-token|gateway-token|webhook-token)
+      value="$(secret_generate "$name")"
+      ;;
+    setup-password)
+      die "the agent's dashboard password is set when the agent is first onboarded; it cannot be rotated from kb yet"
+      ;;
+    agent-client-secret)
+      die "to replace the agent's brain credential, revoke and re-register it: ./kb agent reconnect (milestone 6)"
       ;;
     *)
       value="$(kb_prompt_secret "$name" required)"
@@ -344,6 +420,8 @@ kb_prompt_secret() {
       github-pat)
         check_github_pat "$value" "$(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO")" "$KATABRAIN_KNOWLEDGE_BRANCH" || rc=$?
         ;;
+      agent-github-pat) check_agent_repo "$value" "$KATABRAIN_AGENT_REPO" || rc=$? ;;
+      telegram-bot-token) check_telegram_token "$value" || rc=$? ;;
     esac
     case "$rc" in
       0) ok "$what accepted" >&2 ;;

@@ -6,7 +6,8 @@
 # database URL's shape) to $STUB_DIR/docker-env.log.
 #
 # $STUB_DIR/ps and $STUB_DIR/volumes, when present, are what `docker ps` and
-# `docker volume ls` print.
+# `docker volume ls` print; $STUB_DIR/pairing, the agent's pending Telegram
+# pairing requests.
 
 set -Eeuo pipefail
 
@@ -16,6 +17,7 @@ record_env() {
   {
     printf -- '--- %s\n' "$*"
     compgen -e | grep -E '^(KATABRAIN_SECRET_|GBRAIN_REMOTE_CLIENT_SECRET$|COMPOSE_PROJECT_NAME$|KATABRAIN_CONFIG_DIR$)' | sort
+    printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}"
     if [[ -n "${KATABRAIN_SECRET_DATABASE_URL:-}" ]]; then
       printf 'database-url-shape %s\n' \
         "$(sed -E 's#^postgresql://gbrain:[0-9a-f]{48}@postgres:5432/gbrain\?sslmode=disable$#ok#' <<<"$KATABRAIN_SECRET_DATABASE_URL")"
@@ -28,7 +30,9 @@ case "${1:-}" in
   version) echo 27.3.1 ;;
   ps) [[ -f "$STUB_DIR/ps" ]] && cat "$STUB_DIR/ps"; exit 0 ;;
   volume) [[ -f "$STUB_DIR/volumes" ]] && cat "$STUB_DIR/volumes"; exit 0 ;;
-  inspect) echo "${STUB_RUNNING:-true}" ;;
+  inspect)
+    if [[ "$*" == *Health* ]]; then echo healthy; else echo "${STUB_RUNNING:-true}"; fi
+    ;;
   run)
     record_env "$@"
     case "$*" in
@@ -48,7 +52,7 @@ case "${1:-}" in
         printf '%s\n' "$id" >> "$STUB_DIR/registered"
         ;;
       *"auth revoke-client"*)
-        id="${*##* }"
+        id="${*: -1}"
         grep -qx "$id" "$STUB_DIR/registered" 2>/dev/null || { echo "No client found with id \"$id\"" >&2; exit 1; }
         grep -vx "$id" "$STUB_DIR/registered" > "$STUB_DIR/registered.new" || true
         mv "$STUB_DIR/registered.new" "$STUB_DIR/registered"
@@ -57,6 +61,16 @@ case "${1:-}" in
       *"auth clients"*)
         [[ -f "$STUB_DIR/registered" ]] && sed 's/$/ active/' "$STUB_DIR/registered"
         ;;
+      *"writer status"*) echo true ;;
+      *"gbrain-selfcheck"*) echo "[gbrain-selfcheck] OK: stub" ;;
+      *"katabrain-agent-finish --settle"*) echo "[agent-finish] governing-file baseline at abc1234" ;;
+      *"katabrain-agent-finish"*)
+        echo "[agent-finish] thin client reaches the brain"
+        echo "[agent-finish] every session now loads hooks/katabrain/MEMORY-CONTRACT.md; restart needed"
+        ;;
+      *"agent-selfcheck"*) echo "[agent-selfcheck] OK: stub" ;;
+      *"katabrain-agent-pair list"*) [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
+      *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
     esac
     ;;
   *) exit 0 ;;

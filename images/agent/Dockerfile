@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
 #
 # The KataBrain agent: AlphaClaw (OpenClaw) with the Gbrain thin client at the
-# release the brain runs. Build with scripts/build-image.sh agent, which passes
-# the pins from versions.env and the `probe` build context
-# (clients/katabrain-memory/tests). No ARG has a default.
+# release the brain runs. Build with scripts/build-image.sh agent or ./kb up,
+# which pass the pins from versions.env and the `probe`
+# (clients/katabrain-memory/tests) and `shared` (images/shared) build contexts.
+# No ARG has a default.
 
 # Global ARGs: Docker resolves only these in FROM lines. An ARG declared after a
 # FROM is scoped to that stage and would expand to an empty digest there.
@@ -114,9 +115,27 @@ RUN ln -s /opt/gbrain/bin/gbrain /usr/local/bin/gbrain \
 
 COPY entrypoint.sh /usr/local/bin/katabrain-entrypoint
 COPY selfcheck.sh /usr/local/bin/agent-selfcheck
+COPY finish.sh /usr/local/bin/katabrain-agent-finish
+COPY pair.sh /usr/local/bin/katabrain-agent-pair
+COPY prepare.sh /usr/local/bin/katabrain-agent-prepare
+# `shared` is a named build context (images/shared), like `probe`.
+# hadolint ignore=DL3022
+COPY --from=shared secrets.sh /usr/local/lib/katabrain/secrets.sh
+COPY brain-relay.js /usr/local/lib/katabrain/brain-relay.js
+COPY prepare-auth-store.mjs /usr/local/lib/katabrain/prepare-auth-store.mjs
+# The reviewed memory contract and skills `kb agent finish` installs into the
+# OpenClaw workspace. They live in the image, so an agent always gets the copy
+# that matches its release.
+COPY workspace/ /opt/katabrain/workspace/
 RUN chmod 0755 /usr/local/bin/katabrain-entrypoint /usr/local/bin/agent-selfcheck \
-    && bash -n /usr/local/bin/katabrain-entrypoint \
-    && bash -n /usr/local/bin/agent-selfcheck
+       /usr/local/bin/katabrain-agent-finish /usr/local/bin/katabrain-agent-pair \
+       /usr/local/bin/katabrain-agent-prepare \
+    && chmod 0644 /usr/local/lib/katabrain/secrets.sh /usr/local/lib/katabrain/brain-relay.js \
+       /usr/local/lib/katabrain/prepare-auth-store.mjs \
+    && for f in katabrain-entrypoint agent-selfcheck katabrain-agent-finish katabrain-agent-pair \
+         katabrain-agent-prepare; do bash -n "/usr/local/bin/$f"; done \
+    && node --check /usr/local/lib/katabrain/prepare-auth-store.mjs \
+    && node --check /usr/local/lib/katabrain/brain-relay.js
 
 WORKDIR /app
 EXPOSE 3000

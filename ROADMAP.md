@@ -52,15 +52,15 @@ docs/                   getting-started, how-to, reference, explanation, adr
 tests/                  bats and shell tests
 ```
 
-## User journeys (target)
+## User journeys
 
 New install, brain and Telegram agent:
 
 ```sh
-./kb setup          # checks Docker, picks a data dir, stores keys in the OS keychain
-./kb up             # pulls images, migrates, activates managed persistence, selfchecks
-                    # then AlphaClaw's web wizard: model and Telegram bot
-./kb agent finish   # thin client, workspace files, exec allowlist, agent selfcheck
+./kb setup          # checks Docker, stores keys in the OS keychain, asks for the bot
+./kb up             # builds, migrates, activates managed persistence, onboards the
+                    # agent through AlphaClaw's API, connects it to the brain
+./kb agent pair     # approves your Telegram account
 ./kb client add claude-code
 ```
 
@@ -98,6 +98,10 @@ minutes.
    morning summary and alerts in Telegram, sent by a host job through the bot.
    Investigate running AlphaClaw as non-root: as root every executable is
    writable by the agent, so OpenClaw never offers "allow always" for it.
+   `kb up` onboards AlphaClaw through the API its wizard calls (no browser
+   step), and `kb agent pair` approves the owner's Telegram account from the
+   terminal. The agent reaches the brain through a loopback relay; its
+   workspace repository has a token of its own.
 5. **Client layer and integration.** The client image on GHCR and the
    existing-OpenClaw guide.
 6. **Operations.** Backup and restore (with `kb restore --test`), `kb update`
