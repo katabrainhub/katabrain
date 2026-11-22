@@ -42,7 +42,7 @@ compose.yaml            postgres + gbrain always; profiles: agent, tunnel
 versions.env            every upstream pin
 images/gbrain/          the brain: Dockerfile, entrypoint, supervisor, selfcheck
 images/agent/           AlphaClaw + Gbrain thin client, selfcheck, workspace files
-images/client/          pinned Bun + thin client, a layer others COPY --from
+images/client/          the thin client as a layer others COPY --from (milestone 5)
 clients/katabrain-memory/   the terminal skill: SKILL.md, launcher, probes
 clients/targets/        where each terminal loads skills from
 integrations/openclaw/  add Gbrain to an existing AlphaClaw / OpenClaw
@@ -65,8 +65,9 @@ New install, brain and Telegram agent:
 ```
 
 Another terminal: `./kb client add codex` registers its own OAuth client,
-stores the secret in the OS keychain, installs the skill, and runs a capture and
-recall round trip. `kb client list` and `kb client revoke <name>` manage them.
+stores the secret in the OS keychain, installs the skill, and checks that the
+terminal can read the brain. `kb client list` and `kb client revoke <name>`
+manage them.
 
 Existing AlphaClaw or OpenClaw: `./kb setup --brain-only`, `./kb up`,
 `./kb client add openclaw --name my-agent`, then one line in your image,
@@ -84,7 +85,10 @@ minutes.
 2. **Brain-only quickstart and the Claude Code client.** `kb setup --brain-only`,
    `kb up`, `kb client add claude-code`, `kb status`, `kb open brain`. Secrets
    live in the OS keychain and reach containers as Compose secrets; each key is
-   validated when entered; `kb secrets list` and `kb secrets rotate`.
+   validated when entered; `kb secrets list` and `kb secrets rotate`. `kb up`
+   automates the first-boot steps that were manual in production: attaching
+   the seeded source and activating managed persistence. Terminals run the
+   thin client from the brain image, so they need nothing but Docker.
 3. **More terminals.** Codex and Copilot targets, a Linux secret store,
    `kb client list` and `kb client revoke`.
 4. **Agent.** Full `kb setup`, `kb agent finish`, the Telegram guide, and a
@@ -115,12 +119,16 @@ read-only clone of the knowledge repo; the Google Workspace (gog) add-on.
 
 ## Open questions
 
-- **Agent to brain without a tunnel.** Gbrain's OAuth issuer must be HTTPS or
-  `localhost` (an MCP SDK rule), so the agent cannot use `http://gbrain:3131`
-  as its issuer. Candidates: a loopback forwarder inside the agent container so
-  `http://localhost:3131` reaches the brain for every client; Tailscale Serve
-  (`gbrain mcp expose`). Sharing the brain's network namespace is ruled out: it
-  would put the database within the agent's reach. Decide in milestone 2.
+- ~~Agent to brain without a tunnel.~~ Decided in milestone 2. Gbrain's OAuth
+  issuer must be HTTPS or `localhost` (an MCP SDK rule), so every local client
+  must reach the brain as `http://localhost:<port>`, and the brain listens on
+  that same port inside its container. Terminals run the thin client in a
+  short-lived container that joins the brain's network namespace: the person
+  running them already controls Docker, so this grants nothing new. The agent
+  runs model-driven commands and must not share a namespace that reaches
+  Postgres, so it gets a loopback forwarder (`localhost:<port>` → the brain over
+  the Compose network) in milestone 4. Tailscale Serve (`gbrain mcp expose`)
+  remains the option for clients on other machines.
 - Where Codex and Copilot CLI load skills from (milestone 3).
 - Whether Gbrain can run with a knowledge repository that never leaves the
   machine (no GitHub).

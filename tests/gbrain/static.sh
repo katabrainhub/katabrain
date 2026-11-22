@@ -16,10 +16,31 @@ die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
 # --- Syntax -------------------------------------------------------------------
 
-for f in entrypoint.sh supervisor.sh selfcheck.sh gbrain-wrapper.sh; do
+for f in entrypoint.sh supervisor.sh selfcheck.sh gbrain-wrapper.sh secrets.sh activate-persistence.sh; do
   bash -n "$dir/$f" || die "$f does not parse"
 done
 ok "scripts parse"
+
+# --- Secrets loader -------------------------------------------------------------
+
+mkdir -p "$work/secrets"
+printf 'sk-test-value' > "$work/secrets/OPENAI_API_KEY"
+printf 'postgresql://u:p$w@db:5432/x?sslmode=disable' > "$work/secrets/DATABASE_URL"
+printf 'evil' > "$work/secrets/LD_PRELOAD"
+printf 'evil' > "$work/secrets/PATH"
+printf 'not-a-credential' > "$work/secrets/GBRAIN_PUBLIC_URL"
+load() {
+  env -i PATH="$PATH" KATABRAIN_SECRETS_DIR="$work/secrets" "$@" bash -c '
+    source "$1"; katabrain_load_secrets || exit $?
+    printf "%s|%s|%s|%s|%s\n" "${OPENAI_API_KEY:-}" "${GBRAIN_DATABASE_URL:-}" "${LD_PRELOAD:-}" "${GBRAIN_PUBLIC_URL:-}" "$PATH"' _ "$dir/secrets.sh"
+}
+out="$(load)"
+[[ "$out" == "sk-test-value|postgresql://u:p\$w@db:5432/x?sslmode=disable|||$PATH" ]] ||
+  die "secrets loader: unexpected environment: $out"
+ok "secrets load as credentials only, literally, and set GBRAIN_DATABASE_URL"
+[[ "$(load OPENAI_API_KEY=sk-test-value)" == sk-test-value* ]] || die "an identical value in the environment must be accepted"
+if load OPENAI_API_KEY=other >/dev/null 2>&1; then die "a conflicting environment value must be refused"; fi
+ok "a secret that conflicts with the environment is refused"
 
 # --- Sources-file validator ---------------------------------------------------
 #
@@ -70,7 +91,7 @@ cat > "$work/sources.json" <<EOF
  {"id":"personal","name":"P","repository":"https://github.com/example/p.git","branch":"main","path":"$work/data/personal","credential_env":"A"},
  {"id":"team","name":"T","repository":"https://github.com/example/t.git","branch":"main","path":"$work/data/team","credential_env":"B"}]}
 EOF
-selfcheck() { GBRAIN_SOURCES_FILE="$work/sources.json" bash "$dir/selfcheck.sh" 2>&1 || true; }
+selfcheck() { KATABRAIN_LIB_DIR="$dir" GBRAIN_SOURCES_FILE="$work/sources.json" bash "$dir/selfcheck.sh" 2>&1 || true; }
 
 out="$(selfcheck)"
 grep -q 'checking personal' <<<"$out" && grep -q 'checking team' <<<"$out" || \

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#
+# Stand-in for the docker CLI. It answers the probes kb makes and records the
+# rest: arguments to $STUB_DIR/argv.log, and for Compose and `run` the names of
+# the KATABRAIN_SECRET_* / GBRAIN_REMOTE_* variables it received (plus the
+# database URL's shape) to $STUB_DIR/docker-env.log.
+#
+# $STUB_DIR/ps and $STUB_DIR/volumes, when present, are what `docker ps` and
+# `docker volume ls` print.
+
+set -Eeuo pipefail
+
+printf 'docker %s\n' "$*" >> "$STUB_DIR/argv.log"
+
+record_env() {
+  {
+    printf -- '--- %s\n' "$*"
+    compgen -e | grep -E '^(KATABRAIN_SECRET_|GBRAIN_REMOTE_CLIENT_SECRET$|COMPOSE_PROJECT_NAME$|KATABRAIN_CONFIG_DIR$)' | sort
+    if [[ -n "${KATABRAIN_SECRET_DATABASE_URL:-}" ]]; then
+      printf 'database-url-shape %s\n' \
+        "$(sed -E 's#^postgresql://gbrain:[0-9a-f]{48}@postgres:5432/gbrain\?sslmode=disable$#ok#' <<<"$KATABRAIN_SECRET_DATABASE_URL")"
+    fi
+  } >> "$STUB_DIR/docker-env.log"
+}
+
+case "${1:-}" in
+  info) exit 0 ;;
+  version) echo 27.3.1 ;;
+  ps) [[ -f "$STUB_DIR/ps" ]] && cat "$STUB_DIR/ps"; exit 0 ;;
+  volume) [[ -f "$STUB_DIR/volumes" ]] && cat "$STUB_DIR/volumes"; exit 0 ;;
+  inspect) echo "${STUB_RUNNING:-true}" ;;
+  run) record_env "$@"; echo '{"status":"stub run"}' ;;
+  compose)
+    if [[ "$*" == *"version --short"* ]]; then echo 2.30.3; exit 0; fi
+    record_env "$@"
+    ;;
+  *) exit 0 ;;
+esac

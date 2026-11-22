@@ -20,6 +20,7 @@ case "$image" in
   gbrain)
     args+=(--build-arg "BUN_VERSION=$BUN_VERSION" --build-arg "BUN_DIGEST=$BUN_DIGEST")
     args+=(--build-arg "GBRAIN_VERSION=$GBRAIN_VERSION" --build-arg "GBRAIN_COMMIT=$GBRAIN_COMMIT")
+    args+=(--build-context "probe=$root/clients/katabrain-memory/tests")
     ;;
   agent)
     args+=(--build-arg "BUN_VERSION=$BUN_VERSION" --build-arg "BUN_DIGEST=$BUN_DIGEST")

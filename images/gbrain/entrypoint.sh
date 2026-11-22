@@ -20,6 +20,12 @@ readonly GBRAIN_CLI="/opt/gbrain/src/cli.ts"
 # pointed at.
 readonly SOURCES_FILE="${GBRAIN_SOURCES_FILE:-/etc/katabrain/sources.json}"
 
+# Credentials arrive as Compose secrets (files in /run/secrets) or, for anyone
+# running the image by hand, as plain environment variables.
+# shellcheck source=secrets.sh
+source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
+katabrain_load_secrets || exit 64
+
 log() {
   printf '[gbrain-entrypoint] %s\n' "$*"
 }
@@ -262,8 +268,15 @@ if [[ ! -f "$EXPECTED_CONFIG_DIR/config.json" ]]; then
   log "initializing the Gbrain configuration"
   # Reads GBRAIN_DATABASE_URL (exported above) rather than --url, which keeps
   # the password out of the process list.
+  #
+  # --db-only: left alone, a fresh brain binds its default source to a Git-less
+  # content directory inside /data/.gbrain and activates managed persistence
+  # there. KataBrain's canonical root is the knowledge repository checkout, so
+  # the source starts with no path, the reconcile below attaches the checkout,
+  # and `kb up` activates managed persistence on it.
   run_gbrain init \
     --non-interactive \
+    --db-only \
     --embedding-model openai:text-embedding-3-large \
     --embedding-dimensions 1536 \
     --expansion-model anthropic:claude-haiku-4-5-20251001 \
@@ -354,6 +367,26 @@ clone_source_checkout() {
   recovery_clone_directory=""
 }
 
+# A brain initialized with --db-only seeds a `default` source with no local
+# path, and no Gbrain command attaches a path to an existing source. On that
+# first boot only (the seeded row, path still NULL), the path and name come
+# from the sources file; the clone below then fills the empty volume.
+attach_seeded_source() {
+  local s_id="$1" s_path="$2" s_name="$3" attached
+  # Bun's built-in client, the one Gbrain itself uses; values are bound
+  # parameters, never spliced into the statement.
+  attached="$(
+    KATABRAIN_SOURCE_ID="$s_id" KATABRAIN_SOURCE_PATH="$s_path" KATABRAIN_SOURCE_NAME="$s_name" bun -e '
+const { GBRAIN_DATABASE_URL: url, KATABRAIN_SOURCE_ID: id, KATABRAIN_SOURCE_PATH: path, KATABRAIN_SOURCE_NAME: name } = process.env;
+const sql = new Bun.SQL(url, { max: 1 });
+const rows = await sql`UPDATE sources SET local_path = ${path}, name = ${name}
+  WHERE id = ${id} AND local_path IS NULL RETURNING id`;
+await sql.close();
+console.log(rows.length);'
+  )" || fail "source $s_id: could not attach $s_path to the seeded source"
+  [[ "$attached" == "1" ]] || fail "source $s_id: expected to attach exactly one seeded source, attached ${attached:-none}"
+}
+
 for (( i = 0; i < SOURCE_COUNT; i++ )); do
   s_id="${SOURCE_IDS[$i]}"
   s_name="${SOURCE_NAMES[$i]}"
@@ -369,6 +402,11 @@ for (( i = 0; i < SOURCE_COUNT; i++ )); do
   if jq -e --arg id "$s_id" 'any(.sources[]; .id == $id)' <<<"$sources_json" >/dev/null; then
     registered_path="$(jq -r --arg id "$s_id" \
       '.sources[] | select(.id == $id) | .local_path' <<<"$sources_json")"
+    if [[ "$registered_path" == "null" && "$s_id" == "default" ]]; then
+      log "source $s_id: attaching $s_path to the source every new brain seeds"
+      attach_seeded_source "$s_id" "$s_path" "$s_name"
+      registered_path="$s_path"
+    fi
     [[ "$registered_path" == "$s_path" ]] || \
       fail "source $s_id is registered at an unexpected local path: $registered_path"
 

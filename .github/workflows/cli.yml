@@ -1,0 +1,53 @@
+name: CLI
+
+on:
+  pull_request:
+    paths:
+      - kb
+      - lib/**
+      - compose.yaml
+      - clients/**
+      - images/gbrain/entrypoint.sh
+      - tests/kb/**
+      - tests/client/**
+      - versions.env
+      - .github/workflows/cli.yml
+  push:
+    branches:
+      - main
+    paths:
+      - kb
+      - lib/**
+      - compose.yaml
+      - clients/**
+      - images/gbrain/entrypoint.sh
+      - tests/kb/**
+      - tests/client/**
+      - versions.env
+      - .github/workflows/cli.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # kb and the terminal client against stubs of docker, the keychain and the
+  # network, plus compose.yaml rendered by the real Compose.
+  kb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: kb
+        run: tests/kb/cli.sh
+
+      - name: compose.yaml
+        run: tests/kb/compose.sh
+
+      - name: Terminal client
+        run: tests/client/static.sh

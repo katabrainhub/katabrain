@@ -11,14 +11,16 @@ Use the launcher in this skill's `scripts/` directory. For Claude Code that is:
 "$HOME/.claude/skills/katabrain-memory/scripts/gbrain"
 ```
 
-It supplies this terminal's own thin-client profile and retrieves its OAuth
-client secret from the macOS Keychain. Never invoke an unscoped `gbrain`
-binary, inspect the Keychain item, print authentication environment variables,
-or configure a local database.
+It runs the brain's own Gbrain release as a thin client (in Docker), with this
+terminal's profile and its OAuth client secret from the macOS Keychain. Never
+invoke an unscoped `gbrain` binary, inspect the Keychain item, print
+authentication environment variables, or configure a local database.
 
 The launcher may trigger a macOS Keychain prompt on first use; ask the user to
 choose **Allow** or **Always Allow**. Do not claim that the credential is
-missing or rerun configuration unless the approved call fails.
+missing unless the approved call fails. If the launcher says the brain is not
+running, ask the user to run `./kb up` in their KataBrain checkout; if the
+credential is missing, `./kb client add`.
 
 ## Retrieve
 

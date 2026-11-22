@@ -40,33 +40,13 @@ jobs:
       - name: Static checks
         run: tests/gbrain/static.sh
 
+      # The build runs Gbrain's thin-client suite and the KataBrain probes:
+      # terminals use this image as their thin client.
       - name: Build with the pins from versions.env
         run: scripts/build-image.sh gbrain katabrain/gbrain:ci
 
       - name: Image checks
         run: tests/gbrain/image.sh katabrain/gbrain:ci
-
-  # Every client, terminal or agent, is a Gbrain thin client at the release the
-  # brain runs. The probes fail if a release makes a memory verb ask for a
-  # local database again.
-  client:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Static checks
-        run: tests/client/static.sh
-
-      - name: Read the Bun pin
-        run: grep '^BUN_VERSION=' versions.env >> "$GITHUB_ENV"
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Thin-client suite and KataBrain probes on the pristine pinned tree
-        run: tests/client/probes.sh
 
   agent:
     runs-on: ubuntu-latest

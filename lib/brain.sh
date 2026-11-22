@@ -1,0 +1,182 @@
+# shellcheck shell=bash
+#
+# kb up, down, status, open and compose: running the brain and seeing into it.
+
+kb_brain_prepare() {
+  kb_load_settings
+  kb_load_pins
+  kb_require_docker
+}
+
+kb_cmd_up() {
+  [[ $# -eq 0 ]] || die "usage: ./kb up"
+  kb_brain_prepare
+  kb_require_secret_store
+  kb_guard_foreign_project
+
+  step "Building and starting the brain (the first run builds the image: a few minutes)"
+  # The first boot clones the knowledge repository before it serves, inside
+  # the healthcheck's start period.
+  kb_compose build gbrain || die "the brain image did not build; see the lines above"
+  if ! kb_compose_secrets up --detach --wait --wait-timeout 900 postgres gbrain; then
+    warn "the brain did not become healthy; its last log lines:"
+    kb_compose logs --tail 40 gbrain >&2 || true
+    die "see the lines above; ./kb compose logs gbrain shows everything"
+  fi
+  ok "brain healthy on http://localhost:$KATABRAIN_PORT"
+
+  kb_activate_persistence
+
+  step "Self-check"
+  local rc=0
+  kb_compose exec -T gbrain gbrain-selfcheck 2>&1 | sed 's/^/  /' || rc=$?
+  if (( rc != 0 )); then
+    warn "the self-check reported something above. Right after the first start this is"
+    warn "usually doctor waiting for the first sync, which autopilot runs within minutes;"
+    warn "./kb status shows it again."
+  fi
+
+  if [[ -z "$(kb_client_names)" ]]; then
+    next "./kb client add claude-code"
+  else
+    next "./kb status"
+  fi
+}
+
+# Gbrain refuses page writes until a managed writer owns each source. Turning
+# that on needs the brain stopped, so it runs once, in a one-off container,
+# and never again once the brain reports it enabled.
+kb_activate_persistence() {
+  local enabled
+  enabled="$(kb_compose exec -T -u bun gbrain sh -c 'gbrain sources writer status --json | jq -r .enabled')" ||
+    die "could not read the brain's persistence state"
+  if [[ "$enabled" == true ]]; then
+    ok "managed persistence active: captures are committed and pushed to $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO")"
+    return 0
+  fi
+  [[ "$enabled" == false ]] || die "unexpected persistence state from the brain: $enabled"
+
+  step "Activating managed persistence (once per brain)"
+  say "  The brain stops for a moment so nothing writes while the knowledge repository changes owner."
+  kb_compose stop gbrain >/dev/null 2>&1 || die "could not stop the brain"
+  if ! kb_compose_secrets run --rm --no-deps -T -u bun --entrypoint gbrain-activate-persistence gbrain 2>&1 |
+      sed 's/^/  /'; then
+    warn "activation failed; starting the brain again unchanged"
+    kb_compose_secrets up --detach --wait gbrain >/dev/null 2>&1 || true
+    die "see the lines above"
+  fi
+  kb_compose_secrets up --detach --wait --wait-timeout 600 gbrain >/dev/null ||
+    die "the brain did not come back after activation; ./kb compose logs gbrain"
+  ok "managed persistence active: captures are committed and pushed to $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO")"
+}
+
+kb_cmd_down() {
+  [[ $# -eq 0 ]] || die "usage: ./kb down"
+  kb_brain_prepare
+  kb_guard_foreign_project
+  step "Stopping the brain (your data stays in its volumes)"
+  kb_compose down
+  next "./kb up  starts it again"
+}
+
+kb_cmd_status() {
+  [[ $# -eq 0 ]] || die "usage: ./kb status"
+  kb_brain_prepare
+
+  step "KataBrain \"$KB_INSTANCE\""
+  say "  config     $KB_CONFIG_DIR"
+  say "  knowledge  $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO") ($KATABRAIN_KNOWLEDGE_BRANCH)"
+  say "  Gbrain     $GBRAIN_VERSION"
+
+  step "Services"
+  local line any=0
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    any=1
+    say "  $line"
+  done < <(kb_compose ps --all --format '{{.Service}}\t{{.State}}\t{{.Health}}\t{{.RunningFor}}' 2>/dev/null |
+    awk -F'\t' '{ printf "%-10s %s%s, up %s\n", $1, $2, ($3 == "" ? "" : " (" $3 ")"), $4 }')
+  if (( ! any )); then
+    say "  nothing is running"
+    next "./kb up"
+    return 0
+  fi
+  if ! kb_brain_running; then
+    next "./kb up"
+    return 0
+  fi
+
+  step "Brain"
+  if kb_brain_http_ok; then
+    ok "answering on http://localhost:$KATABRAIN_PORT"
+  else
+    warn "not answering on http://localhost:$KATABRAIN_PORT yet"
+  fi
+  # One read inside the container, formatted there with jq: the host needs no
+  # jq, and nothing secret leaves the container.
+  kb_compose exec -T -u bun gbrain sh -c '
+    w="$(gbrain sources writer status --json 2>/dev/null | jq -r .enabled 2>/dev/null)"
+    case "$w" in
+      true) echo "  ✓ managed persistence: captures are committed and pushed" ;;
+      false) echo "  ! managed persistence is off: captures fail until ./kb up activates it" ;;
+      *) echo "  ! managed persistence state unavailable" ;;
+    esac
+    gbrain sources status --json 2>/dev/null | jq -r "
+      .sources[]? |
+      \"  source \(.source_id): \(.total_pages) pages, \(.embed_coverage_pct)% embedded, \" +
+      \"last sync \(.last_sync_at // \"not yet\" | sub(\"\\\\.[0-9]+Z$\"; \"Z\")), \" +
+      \"\(.failed_jobs_24h) failed jobs in 24h\"" 2>/dev/null || true
+  ' || warn "could not read the brain's state"
+
+  step "Clients"
+  local name
+  local names
+  names="$(kb_client_names)"
+  if [[ -z "$names" ]]; then
+    say "  none yet"
+    next "./kb client add claude-code"
+    return 0
+  fi
+  while IFS= read -r name; do
+    say "  $name"
+  done <<<"$names"
+  next "./kb open brain  for the dashboard; ./kb compose logs -f gbrain for the logs"
+}
+
+kb_brain_http_ok() {
+  "$KB_CURL_BIN" -fsS -o /dev/null --max-time 5 "http://localhost:$KATABRAIN_PORT/health" 2>/dev/null
+}
+
+kb_cmd_open() {
+  local what="${1:-}"
+  [[ "$what" == brain && $# -eq 1 ]] || die "usage: ./kb open brain  (the agent's dashboard arrives in milestone 4)"
+  kb_brain_prepare
+  kb_brain_running || die "the brain is not running; run: ./kb up"
+
+  # A single-use owner login link, valid five minutes, minted inside the brain
+  # with the admin token, which never leaves the container.
+  local url
+  url="$(kb_compose exec -T -u bun gbrain sh -c \
+    'gbrain mcp admin login-link --url "http://localhost:$PORT" --json | jq -r .url')" ||
+    die "could not get a login link from the brain"
+  [[ "$url" =~ ^http://localhost:[0-9]+/admin/auth/[a-f0-9]{64}$ ]] ||
+    die "the brain returned an unexpected login link"
+  step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
+  if command -v open >/dev/null; then
+    open "$url"
+  else
+    say "  $url"
+  fi
+  next "./kb status"
+}
+
+# kb compose <args>: Compose with this instance's settings. Commands that
+# create or start containers get the secrets too.
+kb_cmd_compose() {
+  [[ $# -gt 0 ]] || die "usage: ./kb compose <docker compose arguments>"
+  kb_brain_prepare
+  case "$1" in
+    up|run|create|start|restart) kb_guard_foreign_project; kb_compose_secrets "$@" ;;
+    *) kb_compose "$@" ;;
+  esac
+}

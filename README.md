@@ -6,8 +6,27 @@ on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphacla
 Codex, Copilot CLI) that capture to and recall from the same brain.
 
 > **Status: work in progress.** This repository is being extracted from a
-> deployment that runs in production on one Mac mini. The images are here; the
-> one-command setup is not yet. See [ROADMAP.md](ROADMAP.md).
+> deployment that runs in production on one Mac mini. The brain and Claude Code
+> work today on macOS; the Telegram agent, other terminals and Linux follow.
+> See [ROADMAP.md](ROADMAP.md).
+
+## Quickstart (macOS: the brain and Claude Code)
+
+You need Docker Desktop running, a private GitHub repository for your notes
+(created with a README), a fine-grained GitHub token for it with
+**Contents: Read and write**, and OpenAI and Anthropic API keys.
+[docs/getting-started.md](docs/getting-started.md) walks through each.
+
+```sh
+git clone https://github.com/katabrainhub/katabrain.git && cd katabrain
+./kb setup --brain-only        # checks each key with its provider, stores them in your keychain
+./kb up                        # builds and starts the brain (a few minutes the first time)
+./kb client add claude-code    # Claude Code gets its own credential and the memory skill
+```
+
+Then ask Claude Code to remember something. `./kb status` shows what is
+running, `./kb open brain` opens the brain's dashboard, and `./kb help` lists
+the rest. Every command ends by printing the next step.
 
 ## How it fits together
 
@@ -25,16 +44,21 @@ Codex, Copilot CLI) that capture to and recall from the same brain.
 - **The agent** (`images/agent`) is AlphaClaw with a pinned Gbrain thin client.
   It holds an OAuth client credential, never a database credential.
 - **Terminal clients** (`clients/katabrain-memory`) are the same thin client
-  behind a skill, one OAuth client per terminal.
+  behind a skill, one OAuth client per terminal. The thin client runs from the
+  brain's own image, so it is always the brain's release and nothing else is
+  installed on your machine.
 
 ## Repository
 
 | Path | What |
 |---|---|
+| `kb`, `lib/` | The CLI |
+| `compose.yaml` | Postgres and the brain; run it through `./kb` |
 | `versions.env` | Every upstream version and digest |
 | `images/gbrain/` | The brain image |
 | `images/agent/` | The agent image |
-| `clients/katabrain-memory/` | The terminal skill and its thin-client probes |
+| `clients/katabrain-memory/` | The terminal skill, its launcher and thin-client probes |
+| `docs/` | Getting started, and how things work |
 | `ROADMAP.md` | Plan, milestones and open questions |
 
 ## License

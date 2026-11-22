@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#
+# Stand-in for macOS /usr/bin/security: a keychain kept as files under
+# $STUB_DIR/keychain. Every invocation's arguments are appended to
+# $STUB_DIR/argv.log, so a test can prove no secret ever reached a command line.
+
+set -Eeuo pipefail
+
+store="$STUB_DIR/keychain"
+mkdir -p "$store"
+printf 'security %s\n' "$*" >> "$STUB_DIR/argv.log"
+
+item() { printf '%s/%s__%s' "$store" "$1" "$2"; }
+
+parse() { # sets service, account, value, want_value from security-style flags
+  service="" account="" value="" want_value=0
+  while (( $# )); do
+    case "$1" in
+      -s) service="$2"; shift 2 ;;
+      -a) account="$2"; shift 2 ;;
+      -l|-j) shift 2 ;;
+      -w) want_value=1; if [[ $# -gt 1 && "$2" != -* ]]; then value="$2"; shift; fi; shift ;;
+      *) shift ;;
+    esac
+  done
+}
+
+case "${1:-}" in
+  -i)
+    # One command per line, as kb writes it: add-generic-password ... -w "value"
+    while IFS= read -r line; do
+      eval "set -- $line"
+      [[ "$1" == add-generic-password ]] || exit 1
+      shift
+      parse "$@"
+      printf '%s' "$value" > "$(item "$service" "$account")"
+    done
+    ;;
+  find-generic-password)
+    shift
+    parse "$@"
+    f="$(item "$service" "$account")"
+    [[ -f "$f" ]] || exit 44
+    (( want_value )) && cat "$f" && echo
+    exit 0
+    ;;
+  delete-generic-password)
+    shift
+    parse "$@"
+    rm -f "$(item "$service" "$account")"
+    ;;
+  *) exit 2 ;;
+esac

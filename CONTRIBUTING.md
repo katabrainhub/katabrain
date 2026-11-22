@@ -32,3 +32,29 @@ terminal clients must run the same release. A pull request that changes
 A pull request that changes `ALPHACLAW_VERSION` also updates
 `OPENCLAW_VERSION` to the version AlphaClaw pins, and notes what the first
 boot's `openclaw doctor --fix` migrates: those migrations are one-way too.
+
+## Testing
+
+Everything CI runs works locally:
+
+```sh
+tests/kb/cli.sh                 # kb against stubs of docker, the keychain and the network
+tests/kb/compose.sh             # compose.yaml rendered by the real Compose
+tests/client/static.sh
+tests/gbrain/static.sh
+scripts/build-image.sh gbrain katabrain/gbrain:dev && tests/gbrain/image.sh katabrain/gbrain:dev
+```
+
+To try a change end to end without touching the brain you already run, give
+the test one its own instance: a separate Compose project, config directory and
+set of keychain items, on the next free port.
+
+```sh
+export KATABRAIN_INSTANCE=kbtest
+./kb setup --brain-only         # use a separate test repository for its knowledge
+./kb up
+KATABRAIN_CLAUDE_SKILLS_DIR="$(mktemp -d)" ./kb client add claude-code
+```
+
+`kb client add` refuses to replace a `katabrain-memory` skill it did not
+install, so an existing one is safe unless you pass `--force`.

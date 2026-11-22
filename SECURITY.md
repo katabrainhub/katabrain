@@ -18,6 +18,12 @@ projects; we will help route a report if you are unsure.
   the brain and the agent publish ports on `127.0.0.1` only.
 - **No secrets in the repository or the images.** CI scans every change and
   the image history.
+- **No secrets in files on your machine.** `kb` keeps API keys, the GitHub
+  token, the brain's admin token, the database password and each client's
+  OAuth secret in the login keychain. It hands them over on stdin or in the
+  environment of the one process that needs them, never on a command line,
+  and they reach containers as Compose secrets (files inside the container,
+  absent from `docker inspect`).
 
 Anyone who can run `docker` on the host can read every secret the containers
 hold. Treat Docker access as root access.
