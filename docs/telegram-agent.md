@@ -74,6 +74,27 @@ and later:
 The dashboard listens on `http://localhost:3000` (or the next free port), on
 this machine only.
 
+## Morning summary and alerts
+
+```sh
+./kb notify schedule 07:30   # summary every morning at 07:30, alerts checked every 30 minutes
+./kb notify test             # one message now
+./kb notify summary --print  # what the summary would say, here instead of Telegram
+./kb notify unschedule
+```
+
+They come from a job on this machine (launchd on macOS, a systemd user timer
+on Linux), not from the agent, so they still arrive when the agent is the
+thing that broke. The summary covers the brain (pages, embeddings, health
+score), the last dream cycle, persistence, and the agent's self-check. Alerts
+stay silent while all is well, and repeat the same problem at most every 12
+hours: the brain or the agent down, a dream cycle that stopped completing,
+page pushes GitHub rejects, a self-check finding, or a GitHub token that
+expires within two weeks.
+
+On a Linux server, run `loginctl enable-linger $USER` once so the timers run
+while you are logged out.
+
 ## What the agent can and cannot do
 
 - It reaches the brain only as its own OAuth client, through a relay inside its
@@ -87,6 +108,9 @@ this machine only.
   you review them; see `./kb status`.
 - Its workspace repository holds no secrets: AlphaClaw keeps provider keys and
   the bot token in the agent's own volume.
+- It runs as root inside its container, so OpenClaw never offers
+  "allow always" for a command; [ADR 0001](adr/0001-agent-privileges.md)
+  explains why, and the plan to change it.
 
 ## Upstream issues kb works around
 

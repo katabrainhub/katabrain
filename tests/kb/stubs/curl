@@ -11,6 +11,9 @@
 #   localhost   AlphaClaw's API: login sets a session cookie, onboarding is
 #               recorded in $STUB_DIR/onboard.json. Anything else on localhost
 #               is unreachable (exit 7), unless STUB_BRAIN_UP is set.
+#   sendMessage the chat and text land in $STUB_DIR/telegram-sent.
+#   expiry      with STUB_TOKEN_EXPIRY=YYYY-MM-DD, GitHub's response headers
+#               (-D -) name it as the token's expiration.
 
 set -Eeuo pipefail
 
@@ -33,7 +36,14 @@ while (( $# )); do
       shift 2
       ;;
     --data-binary) [[ "$2" == @- ]] && data="$(read_stdin)"; [[ "$method" == GET ]] && method=POST; shift 2 ;;
-    -K) [[ "$2" == - ]] && url="$(read_stdin | sed -n 's/^url = "\(.*\)"$/\1/p')"; shift 2 ;;
+    -K)
+      if [[ "$2" == - ]]; then
+        config="$(read_stdin)"
+        url="$(sed -n 's/^url = "\(.*\)"$/\1/p' <<<"$config")"
+        data="$(sed -n 's/^data-urlencode = "\(.*\)"$/\1/p' <<<"$config")"
+      fi
+      shift 2
+      ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
@@ -70,6 +80,13 @@ if [[ "$headers" == *bad* || "$url" == *bad* ]]; then
   code=401
 elif [[ "$url" == https://api.telegram.org/bot*/getMe ]]; then
   body='{"ok":true,"result":{"id":42,"is_bot":true,"username":"kb_test_bot"}}'
+elif [[ "$url" == https://api.telegram.org/bot*/sendMessage ]]; then
+  {
+    printf -- '--- %s\n' "$(sed -n 's/^chat_id=//p' <<<"$data")"
+    cat "$(sed -n 's/^text@//p' <<<"$data")"
+    printf '\n'
+  } >> "$STUB_DIR/telegram-sent"
+  body='{"ok":true}'
 elif [[ "$url" == https://api.github.com/repos/*/commits* ]]; then
   [[ "$url" == *workspace* ]] && code=409
 elif [[ "$url" == https://api.github.com/repos/*/branches/* ]]; then
@@ -78,5 +95,11 @@ elif [[ "$url" == https://api.github.com/repos/* ]]; then
   body='{"full_name":"x","permissions":{"admin":false,"push":true,"pull":true}}'
   [[ "$url" == */no-push ]] && body='{"permissions": {"push": false, "pull": true}}'
 fi
+if (( dump )); then
+  printf 'HTTP/2 %s\r\n' "$code"
+  [[ -n "${STUB_TOKEN_EXPIRY:-}" && "$url" == https://api.github.com/* ]] &&
+    printf 'github-authentication-token-expiration: %s 00:00:00 UTC\r\n' "$STUB_TOKEN_EXPIRY"
+  printf '\r\n'
+fi
 printf '%s' "$body" > "$out"
-printf '%s' "$code"
+(( dump )) || printf '%s' "$code"

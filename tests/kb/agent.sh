@@ -100,9 +100,7 @@ for want in "\"ANTHROPIC_API_KEY\",\"value\":\"$ANTHROPIC\"" "\"GITHUB_TOKEN\",\
     '"modelKey":"anthropic/claude-sonnet-5-5"'; do
   [[ "$onboard" == *"$want"* ]] || die "the onboarding request lacks $want"
 done
-node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$STUB_DIR/onboard.json" 2>/dev/null ||
-  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$STUB_DIR/onboard.json" ||
-  die "the onboarding request is not valid JSON"
+jq -e . "$STUB_DIR/onboard.json" >/dev/null || die "the onboarding request is not valid JSON"
 if [[ "$onboard" == *"$PAT"* ]]; then die "the knowledge token was sent to the agent"; fi
 assert_no_secret_in_argv "$(keychain setup-password)" client-secret-TESTONLY-telegram-agent
 prepare_line="$(grep -n 'katabrain-agent-prepare' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1)"
