@@ -33,6 +33,7 @@ in_image 'test -x /usr/local/bin/agent-selfcheck && test -x /usr/local/bin/katab
 ok "pristine runtime tree; selfcheck and entrypoint installed"
 
 in_image 'test -x /usr/local/bin/katabrain-agent-finish && test -x /usr/local/bin/katabrain-agent-pair &&
+  test -x /usr/local/bin/katabrain-agent-prepare && test -f /usr/local/lib/katabrain/prepare-auth-store.mjs &&
   grep -q katabrain_load_secrets /usr/local/lib/katabrain/secrets.sh &&
   node --check /usr/local/lib/katabrain/brain-relay.js' ||
   die "finish, pair, the secrets loader or the brain relay is missing"

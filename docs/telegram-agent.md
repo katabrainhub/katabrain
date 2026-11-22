@@ -112,6 +112,26 @@ while you are logged out.
   "allow always" for a command; [ADR 0001](adr/0001-agent-privileges.md)
   explains why, and the plan to change it.
 
+## Upstream issues kb works around
+
+With the pinned AlphaClaw 0.9.37 and OpenClaw 2026.10.2, a fresh onboarding
+(through kb or AlphaClaw's own web wizard) runs into three problems. kb
+handles each; they are listed so a release that fixes them can drop the
+workaround.
+
+- **Onboarding fails with `AUTH_PROFILE_MIGRATION_REQUIRED`.** AlphaClaw saves
+  the model key into the agent's SQLite credential store if it exists, and
+  into the legacy `auth-profiles.json` if not; on a fresh volume it never
+  exists yet, and OpenClaw refuses to onboard while the legacy file is there.
+  kb first has OpenClaw create the store with its own code
+  (`katabrain-agent-prepare`).
+- **The model's provider plugin is left out of `plugins.allow`**, so the agent
+  cannot call its model ("plugin disabled (not in allowlist)").
+  `katabrain-agent-finish` allows the plugin of the configured model.
+- **The onboarding command line, with the model key and gateway token, is
+  written to the container log.** kb recreates the agent container right after
+  onboarding, which discards that log; the agent's volume is kept.
+
 ## Already running AlphaClaw or OpenClaw?
 
 This guide sets up a new agent. Adding the brain to an existing AlphaClaw or

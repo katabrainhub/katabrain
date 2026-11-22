@@ -103,10 +103,15 @@ done
 jq -e . "$STUB_DIR/onboard.json" >/dev/null || die "the onboarding request is not valid JSON"
 if [[ "$onboard" == *"$PAT"* ]]; then die "the knowledge token was sent to the agent"; fi
 assert_no_secret_in_argv "$(keychain setup-password)" client-secret-TESTONLY-telegram-agent
+prepare_line="$(grep -n 'katabrain-agent-prepare' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1)"
+onboard_line="$(grep -n 'api/onboard$' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1 || true)"
+[[ -n "$prepare_line" && -n "$onboard_line" ]] && (( prepare_line < onboard_line )) ||
+  die "the credential store was not prepared before onboarding"
 ok "onboarding sends AlphaClaw the model key, the workspace token and the bot token, as its wizard does"
 
 grep -q 'exec -T agent katabrain-agent-finish' "$STUB_DIR/argv.log" || die "the agent was not finished"
 grep -q 'compose .*restart agent' "$STUB_DIR/argv.log" || die "a changed session bootstrap did not restart the agent"
+grep -q 'exec -T agent katabrain-agent-finish --settle' "$STUB_DIR/argv.log" || die "the agent was not settled after its restart"
 grep -q 'Next: ./kb agent pair' <<<"$out" || die "kb up must point at pairing next: $out"
 ok "kb up finishes the agent, restarts it for the new bootstrap, and points at pairing"
 
@@ -123,7 +128,11 @@ out="$(printf 'n\n' | kb agent pair 2>&1)" && die "pairing went ahead without a 
 [[ ! -f "$STUB_DIR/approved" ]] || die "a request was approved without a yes"
 out="$(printf 'y\n' | kb agent pair 2>&1)" || die "pairing failed: $out"
 grep -q 'Message from Test User @tester (Telegram id 4242)' <<<"$out" || die "pairing did not show who asked: $out"
-[[ "$(cat "$STUB_DIR/approved")" == ABC123 ]] || die "the wrong code was approved: $(od -c "$STUB_DIR/approved" | head -3)"
+[[ "$(cat "$STUB_DIR/approved")" == "ABC123 4242" ]] || die "the wrong code or approver was passed: $(cat "$STUB_DIR/approved")"
+checkpoint_line="$(grep -n 'katabrain-agent-finish --checkpoint' "$STUB_DIR/argv.log" | tail -1 | cut -d: -f1 || true)"
+approve_line="$(grep -n 'katabrain-agent-pair approve' "$STUB_DIR/argv.log" | tail -1 | cut -d: -f1 || true)"
+[[ -n "$checkpoint_line" && -n "$approve_line" ]] && (( checkpoint_line < approve_line )) ||
+  die "the agent's own pending changes were not set apart before pairing"
 grep -qx 'KATABRAIN_TELEGRAM_CHAT_ID=4242' "$settings" || die "the chat ID was not recorded"
 ok "pairing shows who wrote, approves only on a yes, and records the chat for notifications"
 

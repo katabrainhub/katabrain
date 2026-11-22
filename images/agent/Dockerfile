@@ -117,19 +117,24 @@ COPY entrypoint.sh /usr/local/bin/katabrain-entrypoint
 COPY selfcheck.sh /usr/local/bin/agent-selfcheck
 COPY finish.sh /usr/local/bin/katabrain-agent-finish
 COPY pair.sh /usr/local/bin/katabrain-agent-pair
+COPY prepare.sh /usr/local/bin/katabrain-agent-prepare
 # `shared` is a named build context (images/shared), like `probe`.
 # hadolint ignore=DL3022
 COPY --from=shared secrets.sh /usr/local/lib/katabrain/secrets.sh
 COPY brain-relay.js /usr/local/lib/katabrain/brain-relay.js
+COPY prepare-auth-store.mjs /usr/local/lib/katabrain/prepare-auth-store.mjs
 # The reviewed memory contract and skills `kb agent finish` installs into the
 # OpenClaw workspace. They live in the image, so an agent always gets the copy
 # that matches its release.
 COPY workspace/ /opt/katabrain/workspace/
 RUN chmod 0755 /usr/local/bin/katabrain-entrypoint /usr/local/bin/agent-selfcheck \
        /usr/local/bin/katabrain-agent-finish /usr/local/bin/katabrain-agent-pair \
+       /usr/local/bin/katabrain-agent-prepare \
     && chmod 0644 /usr/local/lib/katabrain/secrets.sh /usr/local/lib/katabrain/brain-relay.js \
-    && for f in katabrain-entrypoint agent-selfcheck katabrain-agent-finish katabrain-agent-pair; do \
-         bash -n "/usr/local/bin/$f"; done \
+       /usr/local/lib/katabrain/prepare-auth-store.mjs \
+    && for f in katabrain-entrypoint agent-selfcheck katabrain-agent-finish katabrain-agent-pair \
+         katabrain-agent-prepare; do bash -n "/usr/local/bin/$f"; done \
+    && node --check /usr/local/lib/katabrain/prepare-auth-store.mjs \
     && node --check /usr/local/lib/katabrain/brain-relay.js
 
 WORKDIR /app

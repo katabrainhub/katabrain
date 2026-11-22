@@ -13,8 +13,17 @@
 #      referenced from AGENTS.md;
 #   4. the cautious exec policy, with the Gbrain thin client allowlisted;
 #   5. the hourly sync's root directory (R-14);
-#   6. one commit of the result, and on the first run the governing-file
-#      baseline at that commit.
+#   6. one commit of the result.
+#
+#     docker compose exec -T agent katabrain-agent-finish --settle
+#     docker compose exec -T agent katabrain-agent-finish --checkpoint
+#
+# after a restart commits what AlphaClaw rewrote while booting, then records
+# the governing-file baseline: the first time, or when nothing unreviewed
+# touched a governing file since the last one (kb runs it after its own
+# changes only; anything else stays for the owner to review). --checkpoint
+# commits the agent's own pending changes apart, without moving the baseline;
+# finish does that first, and kb before pairing.
 #
 # Exit status: 0 done, 1 a step failed (named on stderr), 64 not ready.
 
@@ -44,6 +53,71 @@ openclaw_live() {
 
 [[ -f "$OPENCLAW_DIR/openclaw.json" && -d "$WORKSPACE" ]] ||
   fail "AlphaClaw is not onboarded yet (no $OPENCLAW_DIR/openclaw.json)" 64
+
+# AlphaClaw runs `openclaw doctor --fix` while it boots, and OpenClaw refuses
+# config reads and writes ("undergoing offline maintenance") until it ends.
+wait_for_openclaw_state() {
+  local deadline=$(( SECONDS + 180 )) out
+  while :; do
+    out="$(openclaw_live config get hooks --json 2>&1 || true)"
+    [[ "$out" != *"offline maintenance"* ]] && return 0
+    (( SECONDS < deadline )) || fail "OpenClaw's state stayed under maintenance for three minutes; retry ./kb agent finish"
+    sleep 3
+  done
+}
+
+# The files whose changes the agent self-check holds for review.
+read -r -a GOVERNING <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md openclaw.json}"
+
+# commit_changes <message>: commits and pushes the working tree, then moves the
+# governing-file baseline past that commit, which is kb's own change, made at
+# the owner's request. Only when no earlier, unreviewed commit touched a
+# governing file: those stay flagged by the self-check until the owner reviews
+# them.
+readonly BASELINE_FILE="$OPENCLAW_DIR/.governing-baseline"
+commit_changes() {
+  local unreviewed=0 baseline
+  if [[ -f "$BASELINE_FILE" ]]; then
+    baseline="$(tr -d '[:space:]' < "$BASELINE_FILE")"
+    unreviewed="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" 2>/dev/null | wc -l | tr -d ' ')"
+  fi
+  if [[ -n "$(git -C "$OPENCLAW_DIR" status --porcelain)" ]]; then
+    env ALPHACLAW_ROOT_DIR=/data HOME=/data alphaclaw git-sync --message "$1" >/dev/null ||
+      fail "git-sync failed; the changes are in place but not yet pushed"
+  fi
+  if [[ ! -f "$BASELINE_FILE" || "$unreviewed" == 0 ]]; then
+    git -C "$OPENCLAW_DIR" rev-parse --short HEAD > "$BASELINE_FILE"
+    log "governing-file baseline at $(cat "$BASELINE_FILE")"
+  else
+    log "governing-file baseline kept: $unreviewed earlier change(s) to governing files await your review (agent-selfcheck)"
+  fi
+}
+
+wait_for_openclaw_state
+
+# Whatever the agent changed on its own before kb acts is committed apart and
+# leaves the baseline where it is, so the self-check still holds it for review
+# instead of kb's next commit carrying it past.
+checkpoint_agent_changes() {
+  [[ -n "$(git -C "$OPENCLAW_DIR" status --porcelain)" ]] || return 0
+  env ALPHACLAW_ROOT_DIR=/data HOME=/data alphaclaw git-sync \
+    --message "Agent changes pending before a KataBrain step" >/dev/null ||
+    fail "git-sync failed while setting the agent's own changes apart"
+  log "the agent's own pending changes are committed apart, for your review"
+}
+
+case "${1:-}" in
+  --settle)
+    commit_changes "KataBrain: settle after restart"
+    exit 0
+    ;;
+  --checkpoint)
+    checkpoint_agent_changes
+    exit 0
+    ;;
+esac
+checkpoint_agent_changes
+
 for name in GBRAIN_REMOTE_ISSUER_URL GBRAIN_REMOTE_MCP_URL GBRAIN_REMOTE_CLIENT_ID GBRAIN_REMOTE_CLIENT_SECRET; do
   [[ -n "${!name:-}" ]] || fail "$name is not set; the agent's brain credential is missing" 64
 done
@@ -91,7 +165,7 @@ if ! grep -q '"done":true' /tmp/katabrain-hooks.json; then
   openclaw_live config set hooks.internal.entries.bootstrap-extra-files.enabled true --strict-json >/dev/null
   openclaw_live config set hooks.internal.entries.bootstrap-extra-files.paths "$paths" --strict-json >/dev/null
   changed+=(openclaw.json)
-  log "every session now loads $CONTRACT"
+  log "every session now loads $CONTRACT; restart needed"
 fi
 rm -f /tmp/katabrain-hooks.json
 
@@ -112,6 +186,31 @@ EOF
   log "AGENTS.md points at the memory contract"
 fi
 
+# The model's provider plugin must be allowed, or the agent cannot call its
+# model. AlphaClaw 0.9.37's fresh onboarding configures the Anthropic plugin
+# but leaves it out of plugins.allow ("plugin disabled (not in allowlist)").
+provider_allow="$(node -e '
+  const c = require(process.argv[1]);
+  const provider = String(c.agents?.defaults?.model?.primary || "").split("/")[0];
+  const allow = Array.isArray(c.plugins?.allow) ? c.plugins.allow : null;
+  if (!provider || !allow || !c.plugins?.entries?.[provider] || allow.includes(provider)) process.exit(0);
+  process.stdout.write(JSON.stringify([...allow, provider]));' "$OPENCLAW_DIR/openclaw.json")"
+if [[ -n "$provider_allow" ]]; then
+  openclaw_live config set plugins.allow "$provider_allow" --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "allowed the model provider's plugin; restart needed"
+fi
+
+# A chat channel must not rewrite the agent's configuration on its own
+# authority.
+if grep -q '"telegram"' "$OPENCLAW_DIR/openclaw.json" &&
+    ! node -e 'process.exit(require(process.argv[1]).channels?.telegram?.configWrites === false ? 0 : 1)' \
+      "$OPENCLAW_DIR/openclaw.json"; then
+  openclaw_live config set channels.telegram.configWrites false --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "Telegram may no longer change the agent's configuration"
+fi
+
 # --- 4. Exec policy -------------------------------------------------------------------
 
 log "applying the cautious exec policy"
@@ -127,21 +226,20 @@ fi
 # ALPHACLAW_ROOT_DIR; only /data/.env carries it to the job.
 
 if ! grep -q '^ALPHACLAW_ROOT_DIR=' /data/.env 2>/dev/null; then
+  # AlphaClaw writes .env without a final newline; an unguarded append would
+  # glue this line onto the previous value.
+  if [[ -s /data/.env && "$(tail -c 1 /data/.env)" != "" ]]; then
+    printf '\n' >> /data/.env
+  fi
   printf 'ALPHACLAW_ROOT_DIR=/data\n' >> /data/.env
   log "recorded ALPHACLAW_ROOT_DIR for the hourly sync"
 fi
 
-# --- 6. Commit and baseline ------------------------------------------------------------
+# --- 6. Commit ----------------------------------------------------------------------------
 
 if (( ${#changed[@]} )); then
-  env ALPHACLAW_ROOT_DIR=/data HOME=/data alphaclaw git-sync \
-    --message "KataBrain: memory contract, skills and exec policy" >/dev/null ||
-    fail "git-sync failed; the changes are in place but not yet pushed"
+  commit_changes "KataBrain: memory contract, skills and exec policy"
   log "committed: ${changed[*]}"
-fi
-if [[ ! -f "$OPENCLAW_DIR/.governing-baseline" ]]; then
-  git -C "$OPENCLAW_DIR" rev-parse --short HEAD > "$OPENCLAW_DIR/.governing-baseline"
-  log "governing-file baseline recorded at $(cat "$OPENCLAW_DIR/.governing-baseline")"
 fi
 
 log "done"

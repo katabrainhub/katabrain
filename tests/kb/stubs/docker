@@ -71,15 +71,16 @@ case "${1:-}" in
       *"gbrain-selfcheck"*)
         if [[ -f "$STUB_DIR/brain-selfcheck" ]]; then cat "$STUB_DIR/brain-selfcheck"; else echo "[gbrain-selfcheck] OK: stub"; fi
         ;;
+      *"katabrain-agent-finish --settle"*) echo "[agent-finish] governing-file baseline at abc1234" ;;
       *"katabrain-agent-finish"*)
         echo "[agent-finish] thin client reaches the brain"
-        echo "[agent-finish] every session now loads hooks/katabrain/MEMORY-CONTRACT.md"
+        echo "[agent-finish] every session now loads hooks/katabrain/MEMORY-CONTRACT.md; restart needed"
         ;;
       *"agent-selfcheck"*)
         if [[ -f "$STUB_DIR/agent-selfcheck" ]]; then cat "$STUB_DIR/agent-selfcheck"; else echo "[agent-selfcheck] OK: stub"; fi
         ;;
       *"katabrain-agent-pair list"*) [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
-      *"katabrain-agent-pair approve"*) echo "${@: -1}" >> "$STUB_DIR/approved" ;;
+      *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
     esac
     ;;
   *) exit 0 ;;
