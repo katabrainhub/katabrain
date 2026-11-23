@@ -74,8 +74,17 @@ kb_require_secret_store() {
 
 kb_secret_file() { printf '%s/%s/%s' "$KB_SECRET_FILE_DIR" "$1" "$2"; }
 
+# The service and account name reach `security -i` inside a command line, and
+# the file store's paths, so they may only be the names kb itself makes: the
+# instance's services, and the catalog's and the clients' lowercase names.
+kb_store_names() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9.-]{0,95}$ && "$2" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] ||
+    die "refusing a secret store name that kb would not make: ${2:0:40}"
+}
+
 # store_get <service> <account>: prints the value; fails if there is none.
 store_get() {
+  kb_store_names "$1" "$2"
   case "$KB_SECRET_STORE" in
     keychain) "$KB_SECURITY_BIN" find-generic-password -s "$1" -a "$2" -w 2>/dev/null ;;
     libsecret) "$KB_SECRET_TOOL_BIN" lookup service "$1" account "$2" 2>/dev/null ;;
@@ -84,6 +93,7 @@ store_get() {
 }
 
 store_has() {
+  kb_store_names "$1" "$2"
   case "$KB_SECRET_STORE" in
     keychain) "$KB_SECURITY_BIN" find-generic-password -s "$1" -a "$2" >/dev/null 2>&1 ;;
     *) [[ -n "$(store_get "$1" "$2")" ]] ;;
@@ -98,6 +108,8 @@ store_has() {
 # secret kb stores fits.
 store_set() {
   local service="$1" account="$2" label="$3" value="$4"
+  kb_store_names "$service" "$account"
+  [[ "$label" =~ ^[A-Za-z0-9\ ().-]+$ ]] || die "refusing a secret label with unexpected characters"
   [[ "$value" =~ ^[A-Za-z0-9._~+/=:-]+$ ]] || die "refusing to store a $account with unexpected characters"
   case "$KB_SECRET_STORE" in
     keychain)
@@ -128,6 +140,7 @@ store_set() {
 }
 
 store_delete() {
+  kb_store_names "$1" "$2"
   case "$KB_SECRET_STORE" in
     keychain) "$KB_SECURITY_BIN" delete-generic-password -s "$1" -a "$2" >/dev/null 2>&1 ;;
     libsecret) "$KB_SECRET_TOOL_BIN" clear service "$1" account "$2" >/dev/null 2>&1 ;;
@@ -246,9 +259,47 @@ classify_status() {
   esac
 }
 
+# The model the brain embeds with, as images/gbrain/entrypoint.sh sets it up.
+readonly KB_EMBEDDING_MODEL=text-embedding-3-large KB_EMBEDDING_DIMENSIONS=1536
+
+# http_post <url> <json file>, the headers on stdin: sets KB_LAST_STATUS and
+# KB_LAST_BODY like http_get.
+http_post() {
+  local body
+  body="$(mktemp)"
+  KB_LAST_STATUS="$("$KB_CURL_BIN" -sS -o "$body" -w '%{http_code}' --max-time 30 -H @- \
+    -H 'Content-Type: application/json' --data-binary @"$2" "$1" 2>/dev/null)" || KB_LAST_STATUS=000
+  KB_LAST_BODY="$(cat "$body")"
+  rm -f "$body"
+}
+
+# A key can be valid and still unable to embed: an OpenAI project limits which
+# models its keys may use, and the brain would then fail on every page. So the
+# check embeds one word with the brain's model (a fraction of a cent).
 check_openai_key() {
   http_get https://api.openai.com/v1/models < <(printf 'Authorization: Bearer %s\n' "$1")
-  classify_status "$KB_LAST_STATUS"
+  classify_status "$KB_LAST_STATUS" || return
+  local request
+  request="$(mktemp)"
+  printf '{"model":"%s","input":"katabrain","dimensions":%s}' "$KB_EMBEDDING_MODEL" "$KB_EMBEDDING_DIMENSIONS" > "$request"
+  http_post https://api.openai.com/v1/embeddings "$request" < <(printf 'Authorization: Bearer %s\n' "$1")
+  rm -f "$request"
+  case "$KB_LAST_STATUS" in
+    200) return 0 ;;
+    401|403|404)
+      KB_CHECK_PROBLEM="this key cannot use $KB_EMBEDDING_MODEL, the model the brain embeds with; in OpenAI, allow it for the key's project (Settings → Project → Limits)"
+      return 1
+      ;;
+    429)
+      if [[ "$KB_LAST_BODY" == *insufficient_quota* ]]; then
+        KB_CHECK_PROBLEM="the key's OpenAI account has no credit left (Settings → Billing)"
+        return 1
+      fi
+      KB_CHECK_PROBLEM="OpenAI is rate-limiting this key right now"
+      return 2
+      ;;
+    *) classify_status "$KB_LAST_STATUS" ;;
+  esac
 }
 
 check_anthropic_key() {

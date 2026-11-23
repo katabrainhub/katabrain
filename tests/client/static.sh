@@ -19,6 +19,15 @@ if grep -Eq 'gbrain [0-9]+\.[0-9]+' "$dir/scripts/gbrain"; then
 fi
 ok "the launcher parses and carries no version of its own"
 
+for flag in '--read-only' '--tmpfs /tmp:rw,nosuid,nodev' '--cap-drop ALL' '--security-opt no-new-privileges:true' \
+    '--pids-limit' '--env GBRAIN_REMOTE_CLIENT_SECRET \'; do
+  grep -qF -- "$flag" "$dir/scripts/gbrain" || die "the launcher's container lacks $flag"
+done
+if grep -qE -- '--env "?GBRAIN_REMOTE_CLIENT_SECRET=' "$dir/scripts/gbrain"; then
+  die "the launcher puts the client secret on the docker command line"
+fi
+ok "the launcher's container is read-only, without capabilities, and gets its secret by name only"
+
 head -4 "$dir/SKILL.md" | grep -qx 'name: katabrain-memory' || die "the skill must be named katabrain-memory"
 grep -Fq '"{{LAUNCHER}}"' "$dir/SKILL.md" ||
   die "SKILL.md must call {{LAUNCHER}}, which kb client add replaces with each copy's own launcher"

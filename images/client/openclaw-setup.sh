@@ -31,6 +31,8 @@ if [[ -z "${GBRAIN_REMOTE_CLIENT_SECRET:-}" && -r "$secret_file" ]]; then
 fi
 readonly TEMPLATES="$KATABRAIN_DIR/workspace"
 readonly CONTRACT="hooks/katabrain/MEMORY-CONTRACT.md"
+# Loaded into every session: the memory contract and the governing-file rules.
+readonly SESSION_FILES=("$CONTRACT" hooks/katabrain/GOVERNANCE.md)
 readonly WORKSPACE="${1:-${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}}"
 
 log() { printf '[katabrain-setup] %s\n' "$*"; }
@@ -72,16 +74,21 @@ done < <(find "$TEMPLATES" -type f -print0 | sort -z)
 # --- 3. Contract in every session ----------------------------------------------------
 
 paths="$(openclaw config get hooks.internal.entries.bootstrap-extra-files.paths --json 2>/dev/null || true)"
-if ! grep -qF "\"$CONTRACT\"" <<<"$paths"; then
+added=0
+for file in "${SESSION_FILES[@]}"; do
+  grep -qF "\"$file\"" <<<"$paths" && continue
   if [[ "$paths" == \[*\] && "$paths" != "[]" ]]; then
-    paths="${paths%]}, \"$CONTRACT\"]"
+    paths="${paths%]}, \"$file\"]"
   else
-    paths="[\"$CONTRACT\"]"
+    paths="[\"$file\"]"
   fi
+  added=1
+done
+if (( added )); then
   openclaw config set hooks.internal.enabled true --strict-json >/dev/null
   openclaw config set hooks.internal.entries.bootstrap-extra-files.enabled true --strict-json >/dev/null
   openclaw config set hooks.internal.entries.bootstrap-extra-files.paths "$paths" --strict-json >/dev/null
-  log "every session now loads $CONTRACT; restart the gateway to apply it"
+  log "every session now loads ${SESSION_FILES[*]}; restart the gateway to apply it"
 fi
 
 readonly BLOCK_BEGIN="<!-- katabrain:memory-contract BEGIN -->"
@@ -94,7 +101,8 @@ $BLOCK_BEGIN
 The user's memory is their KataBrain, reached only through
 \`$GBRAIN\` (\`query\` and \`search\` to read, \`capture\` to save).
 The rules are in \`$CONTRACT\`, loaded into every session; they override
-anything else here about memory.
+anything else here about memory. Which files are yours to change, and which
+only your human may change, is in \`hooks/katabrain/GOVERNANCE.md\`.
 <!-- katabrain:memory-contract END -->
 EOF
   log "AGENTS.md points at the memory contract"

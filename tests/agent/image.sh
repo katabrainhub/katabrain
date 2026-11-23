@@ -37,6 +37,17 @@ if grep '^plugin @openclaw/' <<<"$versions" | grep -vq " $OPENCLAW_VERSION\$"; t
 fi
 ok "AlphaClaw $ALPHACLAW_VERSION with OpenClaw $OPENCLAW_VERSION, its bundled plugins at the same version"
 
+# AlphaClaw's dashboard has an Update button that, outside a container, runs
+# `npm install @chrysb/alphaclaw@latest` in place: unpinned code, and OpenClaw
+# migrations of /data that the pinned image cannot read back. In a container
+# it refuses and says to rebuild. KataBrain relies on that; a release that
+# changes it must not ship unnoticed.
+strategy="$(in_image 'cd /app/node_modules/@chrysb/alphaclaw/lib/server && node -e "
+  const s = require(\"./alphaclaw-version.js\").createAlphaclawVersionService({});
+  s.updateAlphaclaw().then((r) => console.log(r.status, (r.body.updateStrategy || {}).action || \"none\"));"')"
+[[ "$strategy" == "409 instructions" ]] || die "AlphaClaw's in-place update is not refused in the container: $strategy"
+ok "AlphaClaw's dashboard update refuses to install in place"
+
 # The thin client comes from the client layer, which builds and tests it: one
 # compiled file and its VERSION, no Gbrain source tree, owned by root.
 [[ "$(in_image 'cd /opt/gbrain && find . -mindepth 1 | sort | tr "\n" " "')" == "./VERSION ./bin ./bin/gbrain " ]] ||
@@ -54,7 +65,7 @@ in_image 'test -x /usr/local/bin/katabrain-agent-finish && test -x /usr/local/bi
   node --check /usr/local/lib/katabrain/brain-relay.js' ||
   die "finish, pair, the secrets loader or the brain relay is missing"
 sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
-for f in hooks/katabrain/MEMORY-CONTRACT.md skills/capture/SKILL.md skills/query/SKILL.md; do
+for f in hooks/katabrain/MEMORY-CONTRACT.md hooks/katabrain/GOVERNANCE.md skills/capture/SKILL.md skills/query/SKILL.md; do
   [[ "$(in_image "sha256sum /opt/katabrain/workspace/$f" | cut -d' ' -f1)" == \
      "$(sed 's#{{GBRAIN}}#/opt/gbrain/bin/gbrain#g' "$root/images/shared/openclaw-workspace/$f" | sha)" ]] ||
     die "the image's workspace/$f differs from the repository's"

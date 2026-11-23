@@ -44,9 +44,10 @@ keep it.
 2. starts AlphaClaw and onboards it, the same way its web wizard would: the
    model, your bot, and the workspace repository;
 3. connects it to the brain: the Gbrain thin client, the memory contract that
-   tells it the brain is your memory, the capture and query skills, and a
-   cautious exec policy that lets it run the thin client and nothing else
-   without asking;
+   tells it the brain is your memory, the capture and query skills, the rule
+   that it proposes changes to its own instructions and allowlist but never
+   makes them, and a cautious exec policy that lets it run the thin client and
+   nothing else without asking;
 4. runs the agent's self-check.
 
 `kb agent pair` asks you to send your bot any message. The bot does not
