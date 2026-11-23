@@ -54,6 +54,9 @@ jobs:
       - name: kb notify
         run: tests/kb/notify.sh
 
+      - name: kb backup and restore
+        run: tests/kb/backup.sh
+
       - name: compose.yaml
         run: tests/kb/compose.sh
 

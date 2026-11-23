@@ -87,11 +87,11 @@ sched() { PATH="$work/bin:$PATH" HOME="$work/home" XDG_CONFIG_HOME="$work/home/.
 out="$(sched notify schedule 06:45 2>&1)" || die "schedule failed: $out"
 grep -q 'summary daily at 06:45, alerts checked every 30 minutes' <<<"$out" || die "schedule did not confirm: $out"
 if [[ "$(uname -s)" == Darwin ]]; then
-  plist="$work/home/Library/LaunchAgents/com.katabrain.kbnotify.summary.plist"
+  plist="$work/home/Library/LaunchAgents/com.katabrain.kbnotify.notify-summary.plist"
   plutil -lint "$plist" >/dev/null || die "the summary plist is not valid"
   grep -q '<key>Hour</key><integer>6</integer><key>Minute</key><integer>45</integer>' "$plist" || die "the summary time is wrong"
   grep -q "<string>$root/kb</string><string>notify</string><string>summary</string>" "$plist" || die "the summary job does not run kb notify summary"
-  grep -q '<key>StartInterval</key><integer>1800</integer>' "$work/home/Library/LaunchAgents/com.katabrain.kbnotify.alerts.plist" ||
+  grep -q '<key>StartInterval</key><integer>1800</integer>' "$work/home/Library/LaunchAgents/com.katabrain.kbnotify.notify-alerts.plist" ||
     die "alerts are not every 30 minutes"
   grep -q '^launchctl bootstrap gui/' "$STUB_DIR/scheduler.log" || die "launchd was not asked to load the jobs"
 else

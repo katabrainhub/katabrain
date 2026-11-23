@@ -119,7 +119,10 @@ minutes.
 6. **Operations.** Backup and restore (with `kb restore --test`), `kb update`
    with automatic rollback, *routine* and *attention* release labels, nightly
    routine updates on request, drift detection, `kb doctor --fix`, the
-   Cloudflare Tunnel add-on.
+   Cloudflare Tunnel add-on. Backups ([docs/backups.md](docs/backups.md)): one
+   AES-256 file with the database, the paused volumes, the settings and the
+   secrets; the passphrase in the keychain (`kb backup key`); `kb restore
+   --test` restores into a throwaway brain that cannot push.
 7. **Dogfood.** The original Mac mini deployment moves onto this repository.
 
 The agent image still compiles its own copy of the thin client; building it

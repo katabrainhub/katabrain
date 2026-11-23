@@ -156,6 +156,16 @@ kb_cmd_status() {
     fi
   fi
 
+  step "Backups"
+  local age
+  if age="$(kb_backup_age)"; then
+    if (( age > 2 * 86400 )); then warn "last backup $(( age / 86400 )) days ago: ./kb backup"
+    else ok "last backup $(( age / 3600 )) hours ago, in $(kb_backup_dir)"; fi
+  else
+    warn "none yet: ./kb backup (./kb backup schedule makes them daily)"
+  fi
+  kb_job_scheduled backup && ok "daily backups scheduled"
+
   step "Clients"
   local name
   local names

@@ -41,6 +41,7 @@ Everything CI runs works locally:
 
 ```sh
 tests/kb/cli.sh                 # kb against stubs of docker, the keychain and the network
+tests/kb/agent.sh tests/kb/notify.sh tests/kb/backup.sh
 tests/kb/libsecret.sh           # Linux only, inside a session with an unlocked GNOME Keyring
 tests/kb/compose.sh             # compose.yaml rendered by the real Compose
 tests/client/static.sh

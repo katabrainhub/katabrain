@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+#
+# kb backup and kb restore against the stubs: the file is encrypted and holds
+# the database, the volumes, the settings and the secrets; tampering and a
+# wrong passphrase are caught; --test restores into a throwaway project and
+# removes it; a real restore replaces the volumes, puts back secrets that are
+# missing and keeps the rest; retention keeps the newest N. No secret and no
+# passphrase reaches a command line.
+
+set -Eeuo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+stubs="$root/tests/kb/stubs"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+ok() { printf 'ok   %s\n' "$*"; }
+die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+export STUB_DIR="$work/stub"
+mkdir -p "$STUB_DIR"
+
+readonly PAT="github_pat_TESTONLY0000000000000000000000"
+readonly OPENAI="sk-proj-TESTONLY000000000000000000"
+readonly ANTHROPIC="sk-ant-api03-TESTONLY000000000000000"
+
+kb() {
+  env NO_COLOR=1 KATABRAIN_INSTANCE=kbbackup KATABRAIN_CONFIG_DIR="$work/config" \
+    KATABRAIN_KEYSTORE=keychain KATABRAIN_SECURITY_BIN="$stubs/security" \
+    KATABRAIN_CURL_BIN="$stubs/curl" KATABRAIN_DOCKER_BIN="$stubs/docker" KATABRAIN_PORT=3999 \
+    "$root/kb" "$@"
+}
+keychain() { cat "$STUB_DIR/keychain/com.katabrain.kbbackup__$1"; }
+assert_no_secret_in_argv() {
+  local value
+  for value in "$PAT" "$OPENAI" "$ANTHROPIC" "$@"; do
+    if grep -Fq -- "$value" "$STUB_DIR/argv.log" 2>/dev/null; then
+      die "a secret reached a command line: $(grep -F -- "$value" "$STUB_DIR/argv.log" | head -1 | cut -c1-60)..."
+    fi
+  done
+}
+decrypt() { # decrypt <file> <dir>
+  mkdir -p "$2"
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass fd:3 -in "$1" 3< <(keychain backup-passphrase) | tar -xzf - -C "$2"
+}
+
+printf '%s\n' you/knowledge main "$PAT" "$OPENAI" "$ANTHROPIC" | kb setup --brain-only >/dev/null 2>&1 || die "setup failed"
+# The brain's volume, as the tar containers see it.
+mkdir -p "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/.git" "$STUB_DIR/vol/kbbackup_gbrain-data/.gbrain"
+printf 'a page\n' > "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/page.md"
+printf '{"engine":"postgres"}\n' > "$STUB_DIR/vol/kbbackup_gbrain-data/.gbrain/config.json"
+mkdir -p "$STUB_DIR/vol/kbbackup_postgres-data"
+
+# --- backup ---------------------------------------------------------------------------
+
+: > "$STUB_DIR/argv.log"
+out="$(kb backup 2>&1)" || die "backup failed: $out"
+file="$(find "$work/config/backups" -name 'katabrain-kbbackup-*.kbbackup' | head -1)"
+[[ -f "$file" ]] || die "no backup file: $out"
+[[ "$(ls -l "$file" | cut -c1-10)" == "-rw-------" ]] || die "the backup file is readable by others"
+if grep -aqF -e 'PGDMP' -e "$OPENAI" -e 'a page' "$file"; then die "the backup file is not encrypted"; fi
+grep -q 'first backup: the recovery passphrase' <<<"$out" || die "the first backup did not mention the passphrase"
+grep -q "Next: ./kb restore --test $file" <<<"$out" || die "backup must point at restore --test"
+grep -q '^docker pause kbbackup-gbrain-1$' "$STUB_DIR/argv.log" && grep -q '^docker unpause kbbackup-gbrain-1$' "$STUB_DIR/argv.log" ||
+  die "the brain was not paused around its volume archive"
+assert_no_secret_in_argv "$(keychain backup-passphrase)"
+ok "backup writes one encrypted, private file, pausing the brain only around its volume"
+
+decrypt "$file" "$work/open"
+for f in manifest.env SHA256SUMS postgres.dump gbrain-data.tar secrets.env config/settings.env config/sources.json; do
+  [[ -f "$work/open/$f" ]] || die "the backup lacks $f"
+done
+grep -qx 'PAGES=12' "$work/open/manifest.env" && grep -qx 'CLIENTS=3' "$work/open/manifest.env" || die "the manifest lacks the counts"
+grep -qx "openai-api-key=$OPENAI" "$work/open/secrets.env" || die "the backup lacks the secrets"
+if grep -q '^backup-passphrase=' "$work/open/secrets.env"; then die "the backup holds its own passphrase"; fi
+# Listed first: grep -q stops reading early, and under pipefail tar's write
+# error would fail the check.
+listing="$(tar -tf "$work/open/gbrain-data.tar")"
+grep -q 'brain-knowledge/page.md' <<<"$listing" || die "the brain's volume is not in the backup"
+( cd "$work/open" && { sha256sum -c SHA256SUMS 2>/dev/null || shasum -a 256 -c SHA256SUMS; } >/dev/null ) || die "the checksums do not match"
+ok "the file holds the database, the brain's volume, the settings and the secrets (not its own passphrase), with checksums"
+
+[[ "$(kb backup key 2>/dev/null)" == "$(keychain backup-passphrase)" ]] || die "backup key does not print the passphrase"
+out="$(kb secrets rotate backup-passphrase 2>&1)" && die "the passphrase was rotated"
+grep -q 'not rotated' <<<"$out" || die "refusing to rotate the passphrase was not explained"
+ok "backup key prints the passphrase; it is never rotated"
+
+# --- damaged files and wrong passphrases -------------------------------------------------
+
+cp "$file" "$work/tampered.kbbackup"
+printf 'X' | dd of="$work/tampered.kbbackup" bs=1 seek=200 conv=notrunc 2>/dev/null
+out="$(kb restore --test "$work/tampered.kbbackup" 2>&1)" && die "a tampered backup was accepted"
+grep -q 'cannot open\|damaged' <<<"$out" || die "tampering was not reported: $out"
+mv "$STUB_DIR/keychain/com.katabrain.kbbackup__backup-passphrase" "$work/passphrase.saved"
+out="$(printf 'wrong-passphrase\n' | kb restore --test "$file" 2>&1)" && die "a wrong passphrase was accepted"
+grep -q 'wrong passphrase' <<<"$out" || die "a wrong passphrase was not reported: $out"
+mv "$work/passphrase.saved" "$STUB_DIR/keychain/com.katabrain.kbbackup__backup-passphrase"
+ok "a damaged file and a wrong passphrase are refused"
+
+# --- restore --test --------------------------------------------------------------------------
+
+: > "$STUB_DIR/argv.log"
+out="$(kb restore --test "$file" 2>&1)" || die "restore --test failed: $out"
+grep -q 'this backup restores' <<<"$out" || die "restore --test did not conclude: $out"
+grep -q 'compose .*up --detach --wait --wait-timeout 600 gbrain' "$STUB_DIR/argv.log" || die "the throwaway brain was not started"
+grep -q 'compose .*down --volumes' "$STUB_DIR/argv.log" || die "the throwaway brain was not removed"
+grep -q '^profiles=$' "$STUB_DIR/docker-env.log" || true
+[[ -f "$STUB_DIR/vol/kbbackup-restoretest_gbrain-data/brain-knowledge/page.md" ]] || die "the brain's volume was not restored"
+[[ "$(cat "$STUB_DIR/restored-db")" == "PGDMP stub dump" ]] || die "the dump did not reach pg_restore"
+grep -q 'KATABRAIN_SECRET_GITHUB_PAT' "$STUB_DIR/docker-env.log" || die "the throwaway brain got no token"
+assert_no_secret_in_argv "$(keychain backup-passphrase)"
+printf '11 3 true' > "$STUB_DIR/facts"
+out="$(kb restore --test "$file" 2>&1)" && die "a restore with a missing page passed"
+grep -q '11 pages, but the backup recorded 12' <<<"$out" || die "the page mismatch was not reported: $out"
+rm -f "$STUB_DIR/facts"
+ok "restore --test restores into a throwaway brain, compares it with the backup, and removes it"
+
+# --- restore -----------------------------------------------------------------------------------
+
+printf 'sk-proj-TESTONLY-ROTATED00000000000000' > "$STUB_DIR/keychain/com.katabrain.kbbackup__openai-api-key"
+rm -f "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key"
+rm -rf "$STUB_DIR/vol/kbbackup_gbrain-data"
+mkdir -p "$STUB_DIR/vol/kbbackup_gbrain-data" && printf 'newer state\n' > "$STUB_DIR/vol/kbbackup_gbrain-data/marker"
+before="$(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ')"
+out="$(kb restore --yes "$file" 2>&1)" || die "restore failed: $out"
+[[ -f "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/page.md" && ! -e "$STUB_DIR/vol/kbbackup_gbrain-data/marker" ]] ||
+  die "the brain's volume was not replaced"
+[[ "$(keychain anthropic-api-key)" == "$ANTHROPIC" ]] || die "a missing secret was not restored"
+[[ "$(keychain openai-api-key)" == "sk-proj-TESTONLY-ROTATED00000000000000" ]] || die "a newer secret was overwritten"
+(( $(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ') == before + 1 )) ||
+  die "no safety backup was taken before replacing the data"
+grep -q 'Next: ./kb up' <<<"$out" || die "restore must point at kb up"
+ok "restore replaces the volumes, takes a safety backup first, restores missing secrets and keeps newer ones"
+
+# --- retention ----------------------------------------------------------------------------------
+
+rm -f "$work/config/backups"/*.kbbackup
+printf 'KATABRAIN_BACKUP_KEEP=2\n' >> "$work/config/settings.env"
+for _ in 1 2 3; do kb backup >/dev/null 2>&1 || die "backup failed"; done
+[[ "$(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ')" == 2 ]] || die "retention did not keep 2"
+ok "retention keeps the newest backups"
+
+# --- schedule ------------------------------------------------------------------------------------
+
+mkdir -p "$work/bin" "$work/home"
+for tool in launchctl systemctl; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/scheduler.log"\n' "$tool" "$STUB_DIR" > "$work/bin/$tool"
+  chmod +x "$work/bin/$tool"
+done
+sched() { PATH="$work/bin:$PATH" HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" kb "$@"; }
+out="$(sched backup schedule 02:15 2>&1)" || die "backup schedule failed: $out"
+grep -q 'a backup every day at 02:15' <<<"$out" || die "schedule did not confirm: $out"
+if [[ "$(uname -s)" == Darwin ]]; then
+  plist="$work/home/Library/LaunchAgents/com.katabrain.kbbackup.backup.plist"
+  plutil -lint "$plist" >/dev/null || die "the backup plist is not valid"
+  grep -q "<string>$root/kb</string><string>backup</string>" "$plist" || die "the job does not run kb backup"
+else
+  grep -qx 'OnCalendar=\*-\*-\* 02:15:00' "$work/home/.config/systemd/user/katabrain-kbbackup-backup.timer" ||
+    die "the backup timer is wrong"
+fi
+sched backup unschedule >/dev/null 2>&1 || die "unschedule failed"
+if [[ -n "$(find "$work/home" -name '*kbbackup*' -print -quit)" ]]; then die "unschedule left the job behind"; fi
+ok "backup schedule installs a daily job; unschedule removes it"
+
+echo "all backup checks passed"

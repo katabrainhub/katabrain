@@ -112,6 +112,8 @@ copy of the skill, so its captures carry that terminal's credential.
 | `./kb client list` | the terminals with access, as the brain sees them |
 | `./kb client revoke codex` | cut one terminal off: in the brain first, then its secret and skill |
 | `./kb open brain` | Gbrain's dashboard, logged in with a single-use link |
+| `./kb backup` | everything in one encrypted file; `./kb backup schedule` for nightly ([backups](backups.md)) |
+| `./kb restore --test FILE` | proves a backup restores, without touching your brain |
 | `./kb secrets` | which secrets are stored (never their values) |
 | `./kb secrets rotate openai-api-key` | replace a key, then `./kb up` |
 | `./kb down` / `./kb up` | stop and start; your data stays |
