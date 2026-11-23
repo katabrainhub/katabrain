@@ -57,6 +57,12 @@ jobs:
       - name: kb backup and restore
         run: tests/kb/backup.sh
 
+      - name: kb update
+        run: tests/kb/update.sh
+
+      - name: kb doctor
+        run: tests/kb/doctor.sh
+
       - name: compose.yaml
         run: tests/kb/compose.sh
 

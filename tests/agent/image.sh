@@ -24,7 +24,18 @@ ok "Gbrain thin client $GBRAIN_VERSION at /opt/gbrain/bin/gbrain"
 
 versions="$(in_image 'cd /app && node -e "const f=require(\"fs\");const v=p=>JSON.parse(f.readFileSync(p)).version;console.log(v(\"node_modules/@chrysb/alphaclaw/package.json\"),v(\"node_modules/openclaw/package.json\"))"')"
 [[ "$versions" == "$ALPHACLAW_VERSION $OPENCLAW_VERSION" ]] || die "installed alphaclaw/openclaw are $versions"
-ok "AlphaClaw $ALPHACLAW_VERSION with OpenClaw $OPENCLAW_VERSION"
+# What kb doctor reads: the same two, and the bundled official plugins at the
+# gateway's version.
+versions="$(in_image 'katabrain-agent-versions')"
+grep -qx "alphaclaw $ALPHACLAW_VERSION" <<<"$versions" && grep -qx "openclaw $OPENCLAW_VERSION" <<<"$versions" ||
+  die "katabrain-agent-versions reports: $(head -2 <<<"$versions" | tr '\n' ' ')"
+grep -q '^plugin @openclaw/' <<<"$versions" || die "katabrain-agent-versions lists no official plugin"
+in_image 'bash -n /usr/local/bin/katabrain-openclaw && grep -q "OPENCLAW_STATE_DIR=\"\$OPENCLAW_DIR\"" /usr/local/bin/katabrain-openclaw' ||
+  die "katabrain-openclaw is missing or does not target /data"
+if grep '^plugin @openclaw/' <<<"$versions" | grep -vq " $OPENCLAW_VERSION\$"; then
+  die "a bundled plugin is not at $OPENCLAW_VERSION: $(grep '^plugin' <<<"$versions" | grep -v " $OPENCLAW_VERSION\$" | head -1)"
+fi
+ok "AlphaClaw $ALPHACLAW_VERSION with OpenClaw $OPENCLAW_VERSION, its bundled plugins at the same version"
 
 in_image 'test ! -e /opt/gbrain/test/katabrain-thin-client-probe.test.ts && ! grep -RFq KATABRAIN_PATCH /opt/gbrain/src' ||
   die "the runtime tree carries the probe or a retired patch marker"

@@ -122,7 +122,12 @@ minutes.
    Cloudflare Tunnel add-on. Backups ([docs/backups.md](docs/backups.md)): one
    AES-256 file with the database, the paused volumes, the settings and the
    secrets; the passphrase in the keychain (`kb backup key`); `kb restore
-   --test` restores into a throwaway brain that cannot push.
+   --test` restores into a throwaway brain that cannot push. Updates
+   ([docs/updates.md](docs/updates.md)): releases carry a routine or
+   attention label in `release.env`; `kb update` backs up, hands over to the
+   target release's own `kb`, and rolls back with the backup when it does not
+   start; `kb doctor [--fix]` checks drift from `versions.env`, OpenClaw
+   plugins included.
 7. **Dogfood.** The original Mac mini deployment moves onto this repository.
 
 The agent image still compiles its own copy of the thin client; building it

@@ -26,6 +26,10 @@ source "$KB_ROOT/lib/agent.sh"
 source "$KB_ROOT/lib/notify.sh"
 # shellcheck source=lib/backup.sh
 source "$KB_ROOT/lib/backup.sh"
+# shellcheck source=lib/update.sh
+source "$KB_ROOT/lib/update.sh"
+# shellcheck source=lib/doctor.sh
+source "$KB_ROOT/lib/doctor.sh"
 
 kb_help() {
   cat <<EOF
@@ -43,6 +47,8 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb open brain|agent         the brain's dashboard (logged in), or the agent's
   ./kb backup [--to DIR]        everything in one encrypted file (schedule [HH:MM] for daily)
   ./kb restore [--test] FILE    put a backup back, or prove it restores in a throwaway brain
+  ./kb update [--check]         the newest release, with a backup first and a rollback on failure
+  ./kb doctor [--fix]           everything checked in one pass; --fix repairs what kb can
   ./kb secrets [list]           which secrets are stored (never their values)
   ./kb secrets rotate <name>    replace one, then ./kb up
   ./kb down                     stop everything; your data stays
@@ -67,6 +73,8 @@ main() {
     notify) kb_cmd_notify "$@" ;;
     backup) kb_cmd_backup "$@" ;;
     restore) kb_cmd_restore "$@" ;;
+    update) kb_cmd_update "$@" ;;
+    doctor) kb_cmd_doctor "$@" ;;
     secrets) kb_cmd_secrets "$@" ;;
     compose) kb_cmd_compose "$@" ;;
     help|-h|--help) kb_help ;;

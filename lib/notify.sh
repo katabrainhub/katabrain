@@ -60,7 +60,28 @@ kb_notify_collect() {
     kb_notify_collect_agent
   fi
   kb_notify_collect_backup
+  kb_notify_collect_release
   kb_notify_collect_tokens
+}
+
+# A failed update rolled back is an alert; a release that is waiting for you
+# (only attention releases wait when nightly updates are on) is a note.
+kb_notify_collect_release() {
+  local when release label
+  if [[ -f "$KB_CONFIG_DIR/update.failed" ]]; then
+    read -r when release < "$KB_CONFIG_DIR/update.failed" || true
+    alert "The update to ${release:-a new release} failed and was rolled back. ./kb doctor shows the state."
+  fi
+  if [[ -f "$KB_CONFIG_DIR/update.last" ]]; then
+    read -r when release < "$KB_CONFIG_DIR/update.last" || true
+    if [[ -n "${when:-}" ]] && (( $(date +%s) - when < 86400 )); then
+      note "Updated to $release."
+    fi
+  fi
+  if [[ -f "$KB_CONFIG_DIR/update.available" ]]; then
+    read -r release label < "$KB_CONFIG_DIR/update.available" || true
+    [[ -n "${release:-}" ]] && note "Release $release ($label) is available: ./kb update"
+  fi
 }
 
 # A backup counts once there has been one; from then on, two days without a

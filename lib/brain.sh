@@ -95,6 +95,15 @@ kb_cmd_status() {
   say "  config     $KB_CONFIG_DIR"
   say "  knowledge  $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO") ($KATABRAIN_KNOWLEDGE_BRANCH)"
   say "  Gbrain     $GBRAIN_VERSION"
+  local release available="" label=""
+  if release="$(kb_current_release 2>/dev/null)"; then
+    if [[ -f "$KB_CONFIG_DIR/update.available" ]]; then read -r available label < "$KB_CONFIG_DIR/update.available" || true; fi
+    if [[ -n "$available" && "$available" != "$release" ]]; then
+      say "  release    $release ${KB_DIM}($available, $label, is available: ./kb update)${KB_RESET}"
+    else
+      say "  release    $release"
+    fi
+  fi
 
   step "Services"
   local line any=0

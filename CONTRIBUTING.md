@@ -2,7 +2,8 @@
 
 ## Ground rules
 
-- Pull requests only; `main` is what users run.
+- Pull requests only; `main` becomes the next release. Users run releases,
+  and `kb update` moves them from one to the next.
 - Every upstream version lives in `versions.env`. Do not hard-code a version or
   digest anywhere else; CI derives them from that file.
 - No personal data: no real e-mail addresses, chat or user IDs, domains or
@@ -35,6 +36,28 @@ A pull request that changes `ALPHACLAW_VERSION` also updates
 `OPENCLAW_VERSION` to the version AlphaClaw pins, and notes what the first
 boot's `openclaw doctor --fix` migrates: those migrations are one-way too.
 
+## Releasing
+
+A release is a tag `vX.Y.Z` on `main`, whose `release.env` says what it is:
+
+```sh
+KB_RELEASE=v0.2.0
+KB_RELEASE_LABEL=routine      # or attention
+KB_RELEASE_NOTE=One line users see before updating.
+```
+
+- **routine** only when an unattended nightly update is safe: no new setting,
+  no step for the user, no migration worth watching. Anything else is
+  **attention**, and `kb update` never applies it unattended.
+- A pin never goes back to an older version in a later release.
+- Every release keeps `kb update --continue STATE` and `kb update --rollback
+  STATE` working with the same meaning: an older release's `kb` hands the
+  update over to them.
+- Before tagging, rehearse the update from the previous release against a copy
+  of a real brain: `kb backup`, `kb update --to vX.Y.Z`, `kb doctor`.
+
+Pushing the tag publishes the client layer to GHCR (`release.yml`).
+
 ## Testing
 
 Everything CI runs works locally:
@@ -42,6 +65,7 @@ Everything CI runs works locally:
 ```sh
 tests/kb/cli.sh                 # kb against stubs of docker, the keychain and the network
 tests/kb/agent.sh tests/kb/notify.sh tests/kb/backup.sh
+tests/kb/update.sh tests/kb/doctor.sh  # update builds a throwaway git origin with releases
 tests/kb/libsecret.sh           # Linux only, inside a session with an unlocked GNOME Keyring
 tests/kb/compose.sh             # compose.yaml rendered by the real Compose
 tests/client/static.sh

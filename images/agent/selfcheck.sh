@@ -472,7 +472,7 @@ PY
     if compgen -G "$npm_root/*/node_modules/$pkg/package.json" >/dev/null 2>&1; then
       log "config: plugin $pkg present on the persistent volume"
     else
-      note_degraded "plugin '$pkg' is not installed under $npm_root. It is not in the image, so a replacement volume comes up without it. Reinstall the release equal to the gateway's OpenClaw version, with ALPHACLAW_ROOT_DIR=/data OPENCLAW_STATE_DIR=/data/.openclaw set, or it lands in /root and disappears on restart."
+      note_degraded "plugin '$pkg' is not installed under $npm_root. It is not in the image, so a replacement volume comes up without it. Reinstall the release equal to the gateway's OpenClaw version through katabrain-openclaw, which sets ALPHACLAW_ROOT_DIR=/data OPENCLAW_STATE_DIR=/data/.openclaw (a bare openclaw installs under /root, gone on restart): ./kb compose exec agent katabrain-openclaw plugins install $pkg@<gateway version> --pin"
     fi
   done
 
