@@ -86,6 +86,7 @@ grep -q 'auth register-client telegram-agent' "$STUB_DIR/argv.log" || die "the a
 ok "kb up registers the agent as its own OAuth client, secret in the store"
 
 grep -q '^profiles=agent$' "$STUB_DIR/docker-env.log" || die "Compose ran without the agent profile"
+grep -q 'compose .* build gbrain agent$' "$STUB_DIR/argv.log" || die "kb up did not build the brain and the agent (and so the client layer)"
 for var in SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET; do
   grep -qx "KATABRAIN_SECRET_$var" "$STUB_DIR/docker-env.log" || die "the agent's $var did not reach Compose"
 done

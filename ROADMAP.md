@@ -133,8 +133,9 @@ minutes.
    behind Cloudflare Access; doctor and the alerts keep checking it.
 7. **Dogfood.** The original Mac mini deployment moves onto this repository.
 
-The agent image still compiles its own copy of the thin client; building it
-from the client layer instead is a cleanup for milestone 6.
+The agent image takes its thin client from the client layer, as
+`integrations/openclaw` tells any AlphaClaw to: one Gbrain build, tested once,
+for the agent and every OpenClaw that adds the brain.
 
 After v1: `kb up --demo` with a sample brain; an Obsidian view of a separate,
 read-only clone of the knowledge repo; the Google Workspace (gog) add-on.

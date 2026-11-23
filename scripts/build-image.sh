@@ -24,11 +24,15 @@ case "$image" in
     args+=(--build-context "shared=$root/images/shared")
     ;;
   agent)
-    args+=(--build-arg "BUN_VERSION=$BUN_VERSION" --build-arg "BUN_DIGEST=$BUN_DIGEST")
+    # The agent takes its thin client from the client layer: built first, its
+    # one directory exported to a folder that becomes the `client` context.
+    client="$(mktemp -d)"
+    trap 'rm -rf "$client"' EXIT
+    "$0" client "katabrain/client:for-agent" --output "type=local,dest=$client"
     args+=(--build-arg "NODE_VERSION=$NODE_VERSION" --build-arg "NODE_DIGEST=$NODE_DIGEST")
     args+=(--build-arg "GBRAIN_VERSION=$GBRAIN_VERSION" --build-arg "GBRAIN_COMMIT=$GBRAIN_COMMIT")
     args+=(--build-arg "ALPHACLAW_VERSION=$ALPHACLAW_VERSION" --build-arg "OPENCLAW_VERSION=$OPENCLAW_VERSION")
-    args+=(--build-context "probe=$root/clients/katabrain-memory/tests")
+    args+=(--build-context "client=$client")
     args+=(--build-context "shared=$root/images/shared")
     ;;
   client)
@@ -43,4 +47,5 @@ case "$image" in
     ;;
 esac
 
-exec docker build "${args[@]}" --tag "$tag" "$@" "$root/images/$image"
+# Not exec: the agent's trap removes the exported client layer afterwards.
+docker build "${args[@]}" --tag "$tag" "$@" "$root/images/$image"

@@ -136,11 +136,10 @@ services:
     build:
       context: images/agent
       additional_contexts:
-        probe: clients/katabrain-memory/tests
+        # The client layer, built first by Compose from the service below.
+        client: service:client
         shared: images/shared
       args:
-        BUN_VERSION: ${BUN_VERSION:?}
-        BUN_DIGEST: ${BUN_DIGEST:?}
         NODE_VERSION: ${NODE_VERSION:?}
         NODE_DIGEST: ${NODE_DIGEST:?}
         GBRAIN_VERSION: ${GBRAIN_VERSION:?}
@@ -188,6 +187,26 @@ services:
       start_period: 180s
       start_interval: 5s
       retries: 3
+
+  # The client layer (images/client): Gbrain's thin client at the pinned
+  # commit, tested by its build. Built for the agent image, which takes its
+  # thin client from it; never run (scale 0). Not behind a profile: older
+  # Compose releases refuse a build context naming an inactive service.
+  client:
+    scale: 0
+    image: katabrain-local/client:${GBRAIN_VERSION:?run through ./kb}
+    build:
+      context: images/client
+      additional_contexts:
+        probe: clients/katabrain-memory/tests
+        shared: images/shared
+      args:
+        BUN_VERSION: ${BUN_VERSION:?}
+        BUN_DIGEST: ${BUN_DIGEST:?}
+        GBRAIN_VERSION: ${GBRAIN_VERSION:?}
+        GBRAIN_COMMIT: ${GBRAIN_COMMIT:?}
+    pull_policy: never
+    labels: {io.katabrain.kb: "1"}
 
   # Remote access, an add-on (./kb tunnel setup, docs/remote-access.md): a
   # Cloudflare Tunnel dialled out from this machine, so nothing listens on a

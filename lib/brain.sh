@@ -17,8 +17,11 @@ kb_cmd_up() {
   step "Building and starting the brain (the first run builds the image: a few minutes)"
   # The first boot clones the knowledge repository before it serves, inside
   # the healthcheck's start period.
-  # Builds every image in use: the brain, and the agent when there is one.
-  kb_compose build || die "an image did not build; see the lines above"
+  # The images in use: the brain, and the agent when there is one (which
+  # builds the client layer it takes its thin client from).
+  local images=(gbrain)
+  if kb_agent_enabled; then images+=(agent); fi
+  kb_compose build "${images[@]}" || die "an image did not build; see the lines above"
   if ! kb_compose_secrets up --detach --wait --wait-timeout 900 postgres gbrain; then
     warn "the brain did not become healthy; its last log lines:"
     kb_compose logs --tail 40 gbrain >&2 || true
