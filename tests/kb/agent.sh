@@ -137,4 +137,12 @@ approve_line="$(grep -n 'katabrain-agent-pair approve' "$STUB_DIR/argv.log" | ta
 grep -qx 'KATABRAIN_TELEGRAM_CHAT_ID=4242' "$settings" || die "the chat ID was not recorded"
 ok "pairing shows who wrote, approves only on a yes, and records the chat for notifications"
 
+: > "$STUB_DIR/argv.log"
+kb openclaw pairing list telegram >/dev/null 2>&1 || die "kb openclaw failed"
+grep -q '^docker compose .* exec -T agent katabrain-openclaw pairing list telegram$' "$STUB_DIR/argv.log" ||
+  die "kb openclaw did not run katabrain-openclaw in the agent: $(grep exec "$STUB_DIR/argv.log" | tail -1)"
+[[ "$(kb agent token 2>/dev/null)" == "$(keychain gateway-token)" ]] || die "kb agent token does not print the gateway token"
+assert_no_secret_in_argv "$(keychain gateway-token)"
+ok "kb openclaw runs OpenClaw's CLI in the agent; kb agent token prints the gateway's token"
+
 echo "all agent checks passed"

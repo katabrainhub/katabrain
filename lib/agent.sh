@@ -22,7 +22,8 @@ kb_cmd_agent() {
     pair) kb_agent_pair "$@" ;;
     finish) kb_brain_prepare; kb_require_secret_store; kb_agent_require_running; kb_agent_finish ;;
     password) kb_agent_password "$@" ;;
-    *) die "usage: ./kb agent pair | finish | password" ;;
+    token) kb_agent_token "$@" ;;
+    *) die "usage: ./kb agent pair | finish | password | token" ;;
   esac
 }
 
@@ -34,22 +35,13 @@ kb_agent_require_running() {
     die "the agent is not running; run: ./kb up"
 }
 
-# kb_wait_healthy <container> <seconds>
-kb_wait_healthy() {
-  local deadline=$(( SECONDS + $2 )) health
-  while (( SECONDS < deadline )); do
-    health="$("$KB_DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null || true)"
-    [[ "$health" == healthy ]] && return 0
-    sleep 3
-  done
-  return 1
-}
 
 # Called by kb up once the brain is healthy.
 kb_agent_up() {
   kb_agent_register
 
   step "Starting the agent"
+  kb_settle_health "$(kb_agent_container)"
   if ! kb_compose_secrets up --detach --wait --wait-timeout 600 agent; then
     warn "the agent did not become healthy; its last log lines:"
     kb_compose logs --tail 40 agent >&2 || true
@@ -231,6 +223,26 @@ kb_agent_pair() {
 
 # The dashboard's login. Printed only on request: it is the one secret you
 # type yourself.
+# ./kb openclaw <args>: the OpenClaw CLI in the agent, against its state on
+# /data and with the gateway's token (katabrain-openclaw).
+kb_cmd_openclaw() {
+  (( $# )) || die "usage: ./kb openclaw <command> (e.g. ./kb openclaw status, ./kb openclaw plugins list)"
+  kb_brain_prepare
+  kb_agent_require_running
+  kb_exec_in agent -- katabrain-openclaw "$@"
+}
+
+# ./kb agent token: the gateway's token, for its dashboard's secret field
+# (./kb agent token | pbcopy).
+kb_agent_token() {
+  [[ $# -eq 0 ]] || die "usage: ./kb agent token"
+  kb_load_settings
+  kb_require_secret_store
+  kb_agent_enabled || die "this brain has no agent"
+  secret_get gateway-token || die "the gateway-token secret is missing"
+  printf '\n'
+}
+
 kb_agent_password() {
   [[ $# -eq 0 ]] || die "usage: ./kb agent password"
   kb_load_settings

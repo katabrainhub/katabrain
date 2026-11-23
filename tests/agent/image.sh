@@ -62,6 +62,7 @@ ok "the client layer's thin client at the pinned commit, no source tree; selfche
 in_image 'test -x /usr/local/bin/katabrain-agent-finish && test -x /usr/local/bin/katabrain-agent-pair &&
   test -x /usr/local/bin/katabrain-agent-prepare && test -f /usr/local/lib/katabrain/prepare-auth-store.mjs &&
   grep -q katabrain_load_secrets /usr/local/lib/katabrain/secrets.sh &&
+  grep -q "  hooks/katabrain/MEMORY-CONTRACT.md\$" /usr/local/lib/katabrain/workspace.history &&
   node --check /usr/local/lib/katabrain/brain-relay.js' ||
   die "finish, pair, the secrets loader or the brain relay is missing"
 sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }

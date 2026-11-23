@@ -39,7 +39,8 @@ in_probe() { docker run --rm "$@"; }
 
 files="$(in_probe "$probe" bash -c 'cd /opt/katabrain && find . -type f | sort')"
 for want in ./VERSION ./bin/gbrain ./bin/gbrain-thin ./bin/katabrain-verify ./bin/katabrain-openclaw-setup \
-    ./lib/brain-relay.js ./workspace/hooks/katabrain/MEMORY-CONTRACT.md ./workspace/hooks/katabrain/GOVERNANCE.md \
+    ./lib/brain-relay.js ./lib/workspace.history ./workspace/hooks/katabrain/MEMORY-CONTRACT.md \
+    ./workspace/hooks/katabrain/GOVERNANCE.md \
     ./workspace/skills/capture/SKILL.md \
     ./workspace/skills/query/SKILL.md; do
   grep -qx "$want" <<<"$files" || die "the layer lacks $want"

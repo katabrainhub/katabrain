@@ -18,7 +18,7 @@ with a README), a fine-grained GitHub token for it with
 [docs/getting-started.md](docs/getting-started.md) walks through each.
 
 ```sh
-git clone --branch v0.1.2 https://github.com/katabrainhub/katabrain.git && cd katabrain
+git clone --branch v0.1.3 https://github.com/katabrainhub/katabrain.git && cd katabrain
 ./kb setup --brain-only        # checks each key with its provider, stores them in your keychain
 ./kb up                        # builds and starts the brain (a few minutes the first time)
 ./kb client add claude-code    # or codex, or copilot: each gets its own credential and the memory skill

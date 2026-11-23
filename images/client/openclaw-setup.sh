@@ -30,6 +30,8 @@ if [[ -z "${GBRAIN_REMOTE_CLIENT_SECRET:-}" && -r "$secret_file" ]]; then
   export GBRAIN_REMOTE_CLIENT_SECRET
 fi
 readonly TEMPLATES="$KATABRAIN_DIR/workspace"
+# Every version kb has shipped of those files (scripts/workspace-history.sh).
+readonly HISTORY="${KATABRAIN_WORKSPACE_HISTORY:-$KATABRAIN_DIR/lib/workspace.history}"
 readonly CONTRACT="hooks/katabrain/MEMORY-CONTRACT.md"
 # Loaded into every session: the memory contract and the governing-file rules.
 readonly SESSION_FILES=("$CONTRACT" hooks/katabrain/GOVERNANCE.md)
@@ -67,7 +69,15 @@ while IFS= read -r -d '' src; do
     chmod 0644 "$dst"
     log "installed $rel"
   elif ! cmp -s "$src" "$dst"; then
-    log "kept your edited $rel (this release's copy: $src)"
+    # A copy kb shipped and nobody edited follows the release; an edited one
+    # is kept.
+    if grep -qx "$(sha256sum "$dst" | cut -d' ' -f1)  $rel" "$HISTORY" 2>/dev/null; then
+      cp "$src" "$dst"
+      chmod 0644 "$dst"
+      log "updated $rel to this release's copy"
+    else
+      log "kept your edited $rel (this release's copy: $src)"
+    fi
   fi
 done < <(find "$TEMPLATES" -type f -print0 | sort -z)
 

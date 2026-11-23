@@ -49,6 +49,14 @@ kb notify alerts >/dev/null 2>&1 || die "silent alerts failed"
 [[ ! -f "$STUB_DIR/telegram-sent" ]] || die "alerts sent a message while all is well"
 ok "alerts are silent while all is well"
 
+# The model provider refusing for billing stops the agent; only its log says so.
+printf '%s\n' '[gateway] ⚠️ anthropic (claude-sonnet-5-5) returned a billing error — check your account' \
+  > "$STUB_DIR/logs.kbnotify-agent-1"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+grep -q "The agent's model provider refused for billing" <<<"$out" || die "a billing refusal raised no alert: $out"
+rm -f "$STUB_DIR/logs.kbnotify-agent-1"
+ok "the agent's model provider refusing for billing is an alert"
+
 printf '[gbrain-selfcheck] DEGRADED: source default: 2 commit(s) on main have not reached origin/main\n' > "$STUB_DIR/brain-selfcheck"
 printf '%s\n' pages=12 embedded=97 score=55 maintenance=warn maintenance_at=2026-01-30T05:00:00.000Z \
   "maintenance_message=Brain-wide maintenance has not completed a pass in 26 hours." wedged=false persistence=true parked=1 \

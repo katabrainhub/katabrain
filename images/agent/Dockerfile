@@ -94,6 +94,8 @@ COPY prepare-auth-store.mjs /usr/local/lib/katabrain/prepare-auth-store.mjs
 # the image, so an agent always gets the copy that matches its release.
 # hadolint ignore=DL3022
 COPY --from=shared openclaw-workspace/ /opt/katabrain/workspace/
+# hadolint ignore=DL3022
+COPY --from=shared openclaw-workspace.history /usr/local/lib/katabrain/workspace.history
 RUN find /opt/katabrain/workspace -type f -exec sed -i 's#{{GBRAIN}}#/opt/gbrain/bin/gbrain#g' {} + \
     && ! grep -rq '{{GBRAIN}}' /opt/katabrain/workspace
 RUN chmod 0755 /usr/local/bin/katabrain-entrypoint /usr/local/bin/agent-selfcheck \
@@ -101,6 +103,7 @@ RUN chmod 0755 /usr/local/bin/katabrain-entrypoint /usr/local/bin/agent-selfchec
        /usr/local/bin/katabrain-agent-prepare /usr/local/bin/katabrain-agent-versions \
        /usr/local/bin/katabrain-openclaw \
     && chmod 0644 /usr/local/lib/katabrain/secrets.sh /usr/local/lib/katabrain/brain-relay.js \
+       /usr/local/lib/katabrain/workspace.history \
        /usr/local/lib/katabrain/prepare-auth-store.mjs \
     && for f in katabrain-entrypoint agent-selfcheck katabrain-agent-finish katabrain-agent-pair \
          katabrain-agent-prepare katabrain-agent-versions katabrain-openclaw; do bash -n "/usr/local/bin/$f"; done \

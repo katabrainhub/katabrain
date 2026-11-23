@@ -54,12 +54,14 @@ assert_no_secret_in_argv() {
 
 # A rejected OpenAI key first, then the good one.
 out="$(printf '%s\n' you/knowledge main "$PAT" "sk-bad-key-000000000000000000" "sk-proj-noembed-000000000000000000" \
-  "sk-proj-noquota-000000000000000000" "$OPENAI" "$ANTHROPIC" |
+  "sk-proj-noquota-000000000000000000" "$OPENAI" "sk-ant-api03-nocredit-00000000000" "$ANTHROPIC" |
   kb setup --brain-only 2>&1)" || die "setup failed: $out"
 grep -q 'not accepted: the provider rejected it' <<<"$out" || die "a rejected key was not reported: $out"
 grep -q 'not accepted: this key cannot use text-embedding-3-large' <<<"$out" ||
   die "a key that cannot embed was not refused: $out"
 grep -q 'not accepted: the key.s OpenAI account has no credit left' <<<"$out" || die "a key without credit was not refused: $out"
+grep -q 'not accepted: the key.s Anthropic organization has no credit left' <<<"$out" ||
+  die "an Anthropic key without credit was not refused: $out"
 grep -qx '{"model":"text-embedding-3-large","input":"katabrain","dimensions":1536}' "$STUB_DIR/openai-embeddings" ||
   die "the embedding check did not ask for the brain's model: $(head -1 "$STUB_DIR/openai-embeddings")"
 # The check must ask for what the brain is set up with.
@@ -287,5 +289,15 @@ if [[ "$(uname -s)" == Linux ]]; then
   grep -qx 'KATABRAIN_KEYSTORE=file' "$work/config-auto2/settings.env" || die "an unreachable keyring was not detected"
   ok "on Linux, kb picks the keyring when one answers and files when none does"
 fi
+
+# --- shortcuts ------------------------------------------------------------------------------
+
+: > "$STUB_DIR/argv.log"
+kb gbrain sources list >/dev/null 2>&1 || die "kb gbrain failed"
+grep -q '^docker compose .* exec -T -u bun gbrain gbrain sources list$' "$STUB_DIR/argv.log" ||
+  die "kb gbrain did not run Gbrain's CLI in the brain as bun: $(grep exec "$STUB_DIR/argv.log" | tail -1)"
+out="$(kb openclaw status 2>&1)" && die "kb openclaw ran on a brain without an agent"
+grep -q 'has no agent' <<<"$out" || die "kb openclaw did not explain: $out"
+ok "kb gbrain runs Gbrain's CLI in the brain; kb openclaw needs an agent"
 
 echo "all kb checks passed"

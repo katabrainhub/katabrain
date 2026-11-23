@@ -134,3 +134,43 @@ kb_brain_health() {
 kb_brain() {
   kb_compose exec -T -u bun gbrain gbrain "$@"
 }
+
+# kb_exec_in <service> <docker compose exec options...> -- <command...>: runs
+# a command in a running service, with a terminal when kb has one.
+kb_exec_in() {
+  local service="$1" opts=()
+  shift
+  if [[ ! -t 0 || ! -t 1 ]]; then opts+=(-T); fi
+  while (( $# )) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
+  shift
+  kb_compose exec ${opts[@]+"${opts[@]}"} "$service" "$@"
+}
+
+# kb_wait_healthy <container> <seconds>: until Docker reports it healthy.
+kb_wait_healthy() {
+  local deadline=$(( SECONDS + $2 )) health
+  while (( SECONDS < deadline )); do
+    health="$("$KB_DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null || true)"
+    [[ "$health" == healthy ]] && return 0
+    sleep "${KATABRAIN_HEALTH_POLL_SECONDS:-3}"
+  done
+  return 1
+}
+
+# Docker reports a container unhealthy from the moment it is paused (a backup
+# pauses the brain and the agent to archive their volumes) until its next
+# health check passes, up to a minute after it resumes, and `up --wait` gives
+# up at once on a running container it sees unhealthy. An update starts right
+# after its backup, so the services wait out that check first; a container
+# still unhealthy after it fails through `up --wait` as before.
+readonly KB_HEALTH_SETTLE_SECONDS=90
+kb_settle_health() {
+  local container health
+  for container in "$@"; do
+    health="$("$KB_DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || true)"
+    [[ "$health" == unhealthy ]] || continue
+    say "  waiting for $container's next health check (a backup's pause marks it unhealthy until then)"
+    kb_wait_healthy "$container" "$KB_HEALTH_SETTLE_SECONDS" || true
+  done
+}
+

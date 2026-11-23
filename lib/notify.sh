@@ -183,6 +183,11 @@ kb_notify_collect_agent() {
   while IFS= read -r line; do
     if [[ -n "$line" ]]; then alert "Agent self-check: $line"; fi
   done <<<"$degraded"
+  # The model provider refusing for billing stops every reply, and only the
+  # agent's own log says why.
+  if "$KB_DOCKER" logs --since 35m "$(kb_agent_container)" 2>&1 | grep -q 'returned a billing error'; then
+    alert "The agent's model provider refused for billing (no credit left?); the agent cannot answer. Top up, then: ./kb compose restart agent"
+  fi
 }
 
 # Fine-grained GitHub tokens expire; when one does, pushes stop quietly. GitHub

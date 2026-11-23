@@ -55,6 +55,9 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb secrets [list]           which secrets are stored (never their values)
   ./kb secrets rotate <name>    replace one, then ./kb up
   ./kb down                     stop everything; your data stays
+  ./kb gbrain <args>            Gbrain's CLI in the brain (e.g. ./kb gbrain sources list)
+  ./kb openclaw <args>          OpenClaw's CLI in the agent, with its gateway token
+  ./kb agent token              the gateway's token, for its dashboard (| pbcopy)
   ./kb compose <args>           docker compose with this brain's settings
 
 Instance: $KB_INSTANCE (set KATABRAIN_INSTANCE to run a second brain beside it)
@@ -79,6 +82,8 @@ main() {
     update) kb_cmd_update "$@" ;;
     doctor) kb_cmd_doctor "$@" ;;
     tunnel) kb_cmd_tunnel "$@" ;;
+    gbrain) kb_cmd_gbrain "$@" ;;
+    openclaw) kb_cmd_openclaw "$@" ;;
     secrets) kb_cmd_secrets "$@" ;;
     compose) kb_cmd_compose "$@" ;;
     help|-h|--help) kb_help ;;

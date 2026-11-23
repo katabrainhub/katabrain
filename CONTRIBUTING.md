@@ -13,6 +13,10 @@
   e-mails as well as files and messages.
 - Shell is bash with `set -Eeuo pipefail` (or a documented reason not to) and
   must pass `shellcheck`.
+- After changing a file in `images/shared/openclaw-workspace`, run
+  `scripts/workspace-history.sh > images/shared/openclaw-workspace.history`.
+  Releases update a workspace file only where it is a copy kb shipped; the list
+  is how they recognise one (CI checks the current versions are on it).
 
 ## Upgrading a pin
 

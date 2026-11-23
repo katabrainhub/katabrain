@@ -53,6 +53,15 @@ exactly one exec request:
 Report success only when Gbrain returns one, with the slug it gave. Never write
 user knowledge to `workspace/memory/` or `MEMORY.md` as a fallback.
 
+#### Working memory
+
+Your workspace notes (`workspace/memory/`, `MEMORY.md`) are your own
+continuity: where a task in progress stands, what you tried, what is left,
+lessons about your own work. Use them freely for that. When a task ends,
+capture what is worth keeping (the outcome, decisions, facts the user will want
+later) to the brain with one `capture`, and say that you did. Never answer a
+question about the user's knowledge from these notes.
+
 #### Both directions
 
 - Always use the absolute path `{{GBRAIN}}`; it is the only

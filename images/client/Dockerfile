@@ -54,6 +54,8 @@ RUN --mount=type=bind,from=probe,target=/probe \
 COPY --from=shared brain-relay.js /tmp/katabrain/brain-relay.js
 # hadolint ignore=DL3022
 COPY --from=shared openclaw-workspace/ /opt/katabrain/workspace/
+# hadolint ignore=DL3022
+COPY --from=shared openclaw-workspace.history /tmp/katabrain/workspace.history
 COPY gbrain verify.sh openclaw-setup.sh /tmp/katabrain/
 
 RUN install -D -m 0755 bin/gbrain /opt/katabrain/bin/gbrain-thin \
@@ -61,6 +63,7 @@ RUN install -D -m 0755 bin/gbrain /opt/katabrain/bin/gbrain-thin \
     && install -m 0755 /tmp/katabrain/verify.sh /opt/katabrain/bin/katabrain-verify \
     && install -m 0755 /tmp/katabrain/openclaw-setup.sh /opt/katabrain/bin/katabrain-openclaw-setup \
     && install -D -m 0644 /tmp/katabrain/brain-relay.js /opt/katabrain/lib/brain-relay.js \
+    && install -m 0644 /tmp/katabrain/workspace.history /opt/katabrain/lib/workspace.history \
     && find /opt/katabrain/workspace -type f -exec sed -i 's#{{GBRAIN}}#/opt/katabrain/bin/gbrain#g' {} + \
     && ! grep -rq '{{GBRAIN}}' /opt/katabrain/workspace \
     && printf 'gbrain %s\ncommit %s\n' "${GBRAIN_VERSION}" "${GBRAIN_COMMIT}" > /opt/katabrain/VERSION \
