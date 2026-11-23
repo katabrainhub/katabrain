@@ -105,6 +105,7 @@ kb_backup_run() {
     kb_backup_volume agent agent-data "$work/agent-data.tar"
     agent=yes
   fi
+  kb_backup_settle
 
   mkdir -p "$work/config"
   cp "$KB_SETTINGS" "$work/config/settings.env"
@@ -166,6 +167,22 @@ kb_backup_run() {
   next "./kb restore --test $file  proves it restores"
 }
 
+# Docker reports a paused container unhealthy until its next health check, up
+# to a minute after it resumes. What runs after a backup (an update, doctor
+# --fix) must see the real health, so the backup waits for every container it
+# paused, once and after all volumes are archived, so the waits overlap.
+KB_RESUMED=""
+kb_backup_settle() {
+  local container
+  [[ -n "${KB_RESUMED// /}" ]] || return 0
+  say "  waiting for the paused services' next health check (up to a minute)"
+  for container in $KB_RESUMED; do
+    kb_wait_healthy "$container" "$KB_HEALTH_SETTLE_SECONDS" ||
+      warn "$container has not reported healthy since the pause; ./kb status"
+  done
+  KB_RESUMED=""
+}
+
 # kb_backup_volume <service> <volume> <out>: the volume as a tar, its
 # container paused meanwhile, archived by the pinned Postgres image (it has tar).
 kb_backup_volume() {
@@ -182,6 +199,7 @@ kb_backup_volume() {
   if [[ " $KB_PAUSED " == *" $container "* ]]; then
     "$KB_DOCKER" unpause "$container" >/dev/null 2>&1 || warn "could not unpause $container: docker unpause $container"
     KB_PAUSED="${KB_PAUSED/ $container/}"
+    KB_RESUMED+=" $container"
   fi
   ok "$2 archived ($(kb_human_size "$out"))"
 }

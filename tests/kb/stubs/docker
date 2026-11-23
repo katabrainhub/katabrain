@@ -58,7 +58,10 @@ vol_of() { # the volume name in "-v <name>:/data[:ro]"
 
 case "${1:-}" in
   info) exit 0 ;;
-  pause|unpause) exit 0 ;;
+  # Like Docker: a paused container reports unhealthy until its next health
+  # checks (two inspections here) after it resumes.
+  pause) printf '2' > "$STUB_DIR/recovering.${2:-}"; exit 0 ;;
+  unpause) exit 0 ;;
   version) echo 27.3.1 ;;
   ps) [[ -f "$STUB_DIR/ps" ]] && cat "$STUB_DIR/ps"; exit 0 ;;
   volume)
@@ -73,7 +76,14 @@ case "${1:-}" in
   inspect)
     c="${*: -1}"
     case "$*" in
-      *Health*) file_or "$STUB_DIR/health.$c" healthy ;;
+      *Health*)
+        if [[ -f "$STUB_DIR/recovering.$c" ]]; then
+          n="$(cat "$STUB_DIR/recovering.$c")"
+          if (( n > 0 )); then printf '%s' "$(( n - 1 ))" > "$STUB_DIR/recovering.$c"; echo unhealthy; exit 0; fi
+          rm -f "$STUB_DIR/recovering.$c"
+        fi
+        file_or "$STUB_DIR/health.$c" healthy
+        ;;
       *State.Status*) file_or "$STUB_DIR/status.$c" running ;;
       *Config.Image*) if [[ -f "$STUB_DIR/image.$c" ]]; then cat "$STUB_DIR/image.$c"; else pinned_image "$c"; fi ;;
       *) echo "${STUB_RUNNING:-true}" ;;
@@ -91,6 +101,15 @@ case "${1:-}" in
   compose)
     if [[ "$*" == *"version --short"* ]]; then echo 2.30.3; exit 0; fi
     record_env "$@"
+    # Like Compose: `up --wait` fails at once on a running container that
+    # reports unhealthy (still recovering from a pause).
+    if [[ "$*" == *" up "*"--wait"* ]]; then
+      for f in "$STUB_DIR"/recovering.*; do
+        [[ -f "$f" && "$(cat "$f")" -gt 0 ]] || continue
+        echo "container ${f##*/recovering.} is unhealthy" >&2
+        exit 1
+      done
+    fi
     case "$*" in
       *"pg_dump"*) if [[ -f "$STUB_DIR/db" ]]; then cat "$STUB_DIR/db"; else printf 'PGDMP stub dump\n'; fi; exit 0 ;;
       *"pg_restore"*) cat > "$STUB_DIR/restored-db"; exit 0 ;;

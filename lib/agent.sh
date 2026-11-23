@@ -34,22 +34,13 @@ kb_agent_require_running() {
     die "the agent is not running; run: ./kb up"
 }
 
-# kb_wait_healthy <container> <seconds>
-kb_wait_healthy() {
-  local deadline=$(( SECONDS + $2 )) health
-  while (( SECONDS < deadline )); do
-    health="$("$KB_DOCKER" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null || true)"
-    [[ "$health" == healthy ]] && return 0
-    sleep 3
-  done
-  return 1
-}
 
 # Called by kb up once the brain is healthy.
 kb_agent_up() {
   kb_agent_register
 
   step "Starting the agent"
+  kb_settle_health "$(kb_agent_container)"
   if ! kb_compose_secrets up --detach --wait --wait-timeout 600 agent; then
     warn "the agent did not become healthy; its last log lines:"
     kb_compose logs --tail 40 agent >&2 || true

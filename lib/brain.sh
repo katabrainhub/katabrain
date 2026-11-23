@@ -22,6 +22,7 @@ kb_cmd_up() {
   local images=(gbrain)
   if kb_agent_enabled; then images+=(agent); fi
   kb_compose build "${images[@]}" || die "an image did not build; see the lines above"
+  kb_settle_health "$KB_INSTANCE-postgres-1" "$(kb_brain_container)"
   if ! kb_compose_secrets up --detach --wait --wait-timeout 900 postgres gbrain; then
     warn "the brain did not become healthy; its last log lines:"
     kb_compose logs --tail 40 gbrain >&2 || true
