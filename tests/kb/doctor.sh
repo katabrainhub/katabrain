@@ -91,6 +91,7 @@ if grep -q 'condition(s) above need attention' <<<"$out"; then die "the self-che
 rm -f "$STUB_DIR/image.kbdoctor-gbrain-1" "$STUB_DIR/agent-versions" "$STUB_DIR/brain-selfcheck"
 ok "a drifted image fails, a drifted plugin and a degraded self-check warn, each with its fix"
 
+
 client_env="$work/config/clients/claude-code/client.env"
 sed -i.bak 's#^KATABRAIN_CLIENT_IMAGE=.*#KATABRAIN_CLIENT_IMAGE=katabrain-local/gbrain:0.59.0.0#' "$client_env" && rm -f "$client_env.bak"
 printf '# an older launcher\n' >> "$work/skills/claude/katabrain-memory/scripts/gbrain"
@@ -116,5 +117,14 @@ line 'claude-code up to date' >/dev/null
 line 'last backup 0 hours ago' >/dev/null
 if grep -q 'FAIL\|kb can fix' <<<"$checked_again"; then die "--fix left something to fix: $checked_again"; fi
 ok "--fix refreshes the terminal, takes a backup, proves it restores, and checks again"
+
+touch "$STUB_DIR/relocated"
+out="$(kb doctor 2>&1)" && die "doctor passed with a re-created checkout"
+line 'its checkout was re-created' | grep -q '^  FAIL' || die "a re-created checkout is not a failure: $out"
+grep -q 'kb can fix: restamp' <<<"$out" || die "a re-created checkout did not offer the re-stamp: $out"
+: > "$STUB_DIR/restamped"
+out="$(kb doctor --fix 2>&1)" || die "doctor --fix did not re-stamp: $out"
+[[ -s "$STUB_DIR/restamped" && ! -f "$STUB_DIR/relocated" ]] || die "--fix did not run gbrain-restamp: $out"
+ok "a re-created checkout fails, and --fix re-stamps it"
 
 echo "all doctor checks passed"

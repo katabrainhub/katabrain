@@ -18,7 +18,7 @@ doc_fix() {
   local fix="$1"
   [[ -n "$fix" ]] || return 0
   case "$fix" in
-    up|refresh|backup|restore-test) [[ " $KB_DOC_FIXES " == *" $fix "* ]] || KB_DOC_FIXES+=" $fix" ;;
+    up|restamp|refresh|backup|restore-test) [[ " $KB_DOC_FIXES " == *" $fix "* ]] || KB_DOC_FIXES+=" $fix" ;;
     *) printf '        %s\n' "fix: $fix" ;;
   esac
 }
@@ -37,7 +37,7 @@ kb_cmd_doctor() {
   fi
   # The fixes in the order --fix applies them.
   local f fixes=()
-  for f in up refresh backup restore-test; do
+  for f in up restamp refresh backup restore-test; do
     [[ " $KB_DOC_FIXES " != *" $f "* ]] || fixes+=("$f")
   done
   if (( ! fix )); then
@@ -49,6 +49,10 @@ kb_cmd_doctor() {
   for f in "${fixes[@]}"; do
     case "$f" in
       up) step "Fix: starting and rebuilding the services"; kb_self up || warn "kb up did not finish" ;;
+      restamp)
+        step "Fix: re-stamping the re-created knowledge checkout"
+        kb_compose exec -T -u bun gbrain gbrain-restamp 2>&1 | sed 's/^/  /' || warn "the re-stamp did not finish"
+        ;;
       refresh) step "Fix: refreshing the terminals' skills"; kb_self client refresh || warn "the refresh did not finish" ;;
       backup) step "Fix: taking a backup"; kb_self backup || warn "the backup did not finish" ;;
       restore-test)
@@ -139,7 +143,11 @@ kb_doctor_run() {
     grep -v 'condition(s) above need attention' || true)"
   if [[ -z "$degraded" ]]; then doc_ok "self-check clear"; fi
   while IFS= read -r line; do
-    if [[ -n "$line" ]]; then doc_warn "self-check: $line"; fi
+    case "$line" in
+      "") ;;
+      *"checkout was re-created"*) doc_fail "self-check: ${line%%; run ./kb doctor --fix}" restamp ;;
+      *) doc_warn "self-check: $line" ;;
+    esac
   done <<<"$degraded"
 
   if kb_agent_enabled; then

@@ -26,6 +26,7 @@ record_env() {
   {
     printf -- '--- %s\n' "$*"
     compgen -e | grep -E '^(KATABRAIN_SECRET_|GBRAIN_REMOTE_CLIENT_SECRET$|COMPOSE_PROJECT_NAME$|KATABRAIN_CONFIG_DIR$)' | sort
+    for v in $(compgen -e | grep '^KATABRAIN_REV_' | sort); do printf '%s=%s\n' "$v" "${!v}"; done
     printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}"
     printf 'brain-url=%s relay=%s\n' "${KATABRAIN_BRAIN_URL:-}" "${KATABRAIN_BRAIN_RELAY_TARGET-unset}"
     if [[ -n "${KATABRAIN_SECRET_POSTGRES_PASSWORD:-}" ]]; then
@@ -146,10 +147,22 @@ case "${1:-}" in
         fi
         ;;
       *"writer status"*) echo true ;;
+      # $STUB_DIR/relocated: the brain's checkout was re-created.
+      *"gbrain-restamp --check"*) [[ ! -f "$STUB_DIR/relocated" ]] || exit 3 ;;
+      *"gbrain-restamp"*)
+        rm -f "$STUB_DIR/relocated"
+        echo restamp >> "$STUB_DIR/restamped"
+        echo "[gbrain-restamp] every checkout matches its stamp"
+        ;;
       *"gbrain-selfcheck"*)
-        if [[ -f "$STUB_DIR/brain-selfcheck" ]]; then cat "$STUB_DIR/brain-selfcheck"; else echo "[gbrain-selfcheck] OK: stub"; fi
+        if [[ -f "$STUB_DIR/relocated" ]]; then
+          echo "[gbrain-selfcheck] DEGRADED: source default: its checkout was re-created (a restore?) and managed persistence refuses it until it is re-stamped; run ./kb doctor --fix"
+        elif [[ -f "$STUB_DIR/brain-selfcheck" ]]; then cat "$STUB_DIR/brain-selfcheck"; else echo "[gbrain-selfcheck] OK: stub"; fi
         ;;
       *"katabrain-agent-finish --settle"*) echo "[agent-finish] governing-file baseline at abc1234" ;;
+      # $STUB_DIR/review: what the agent lists for review, before its head line.
+      *"katabrain-agent-finish --review"*) [[ -f "$STUB_DIR/review" ]] && cat "$STUB_DIR/review"; echo "head def5678" ;;
+      *"katabrain-agent-finish --accept "*) echo "${*: -1}" >> "$STUB_DIR/accepted" ;;
       *"katabrain-agent-finish"*)
         echo "[agent-finish] thin client reaches the brain"
         echo "[agent-finish] every session now loads hooks/katabrain/MEMORY-CONTRACT.md; restart needed"
@@ -161,6 +174,8 @@ case "${1:-}" in
       *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
     esac
     ;;
+  # $STUB_DIR/mem.<container> is the memory use `docker stats` reports.
+  stats) [[ -f "$STUB_DIR/mem.${*: -1}" ]] && cat "$STUB_DIR/mem.${*: -1}"; exit 0 ;;
   # $STUB_DIR/logs.<container> is what `docker logs` prints.
   logs) [[ -f "$STUB_DIR/logs.${*: -1}" ]] && cat "$STUB_DIR/logs.${*: -1}"; exit 0 ;;
   *) exit 0 ;;

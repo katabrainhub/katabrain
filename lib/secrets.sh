@@ -436,6 +436,12 @@ kb_export_compose_secrets() {
     export "$var=$value"
   done < <(secret_names)
   export KATABRAIN_SECRET_DATABASE_URL="postgresql://gbrain:${KATABRAIN_SECRET_POSTGRES_PASSWORD}@postgres:5432/gbrain?sslmode=disable"
+  # The digests in each service's io.katabrain.secrets label (compose.yaml), so
+  # a rotated secret recreates the services that mount it. 48 bits of SHA-256
+  # tell values apart and say nothing about them.
+  for var in $(compgen -e | grep '^KATABRAIN_SECRET_'); do
+    export "KATABRAIN_REV_${var#KATABRAIN_SECRET_}=$(printf '%s' "${!var}" | kb_sha256 | cut -c1-12)"
+  done
 }
 
 # --- kb secrets -----------------------------------------------------------------------
@@ -495,7 +501,7 @@ kb_rotate_secret() {
   esac
   secret_set "$name" "$value"
   ok "stored a new $name"
-  next "./kb up  (recreates the brain with the new value)"
+  next "./kb up  (recreates the services that use it)"
 }
 
 # kb_prompt_secret <name> <required|keep>: asks until the value passes its

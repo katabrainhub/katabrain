@@ -17,13 +17,18 @@
 #
 #     docker compose exec -T agent katabrain-agent-finish --settle
 #     docker compose exec -T agent katabrain-agent-finish --checkpoint
+#     docker compose exec -T agent katabrain-agent-finish --review
+#     docker compose exec -T agent katabrain-agent-finish --accept <commit>
 #
 # after a restart commits what AlphaClaw rewrote while booting, then records
 # the governing-file baseline: the first time, or when nothing unreviewed
 # touched a governing file since the last one (kb runs it after its own
 # changes only; anything else stays for the owner to review). --checkpoint
 # commits the agent's own pending changes apart, without moving the baseline;
-# finish does that first, and kb before pairing.
+# finish does that first, and kb before pairing. --review prints every change
+# to a governing file since the baseline, values of secret-looking keys
+# redacted, then "head <commit>"; --accept <commit> records that reviewed
+# commit as the baseline (./kb agent review runs both, with the owner's yes).
 #
 # Exit status: 0 done, 1 a step failed (named on stderr), 64 not ready.
 
@@ -40,7 +45,7 @@ readonly SESSION_FILES=("$CONTRACT" hooks/katabrain/GOVERNANCE.md)
 readonly GBRAIN=/opt/gbrain/bin/gbrain
 
 log() { printf '[agent-finish] %s\n' "$*"; }
-fail() { printf '[agent-finish] ERROR: %s\n' "$*" >&2; exit "${2:-1}"; }
+fail() { printf '[agent-finish] ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 
 # shellcheck source=../shared/secrets.sh
 source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
@@ -110,7 +115,49 @@ checkpoint_agent_changes() {
   log "the agent's own pending changes are committed apart, for your review"
 }
 
+# review: what --review prints on stdout. Pending changes are committed apart
+# first, so the review covers them; that step logs to stderr.
+review() {
+  checkpoint_agent_changes >&2
+  local head baseline count
+  head="$(git -C "$OPENCLAW_DIR" rev-parse --short HEAD)"
+  baseline="$(tr -d '[:space:]' < "$BASELINE_FILE" 2>/dev/null || true)"
+  [[ -n "$baseline" ]] || fail "no governing-file baseline is recorded; run ./kb agent finish" 64
+  git -C "$OPENCLAW_DIR" merge-base --is-ancestor "$baseline" HEAD ||
+    fail "the baseline $baseline is not in the history; investigate before accepting anything" 64
+  count="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" | wc -l | tr -d ' ')"
+  if (( count > 0 )); then
+    printf '%s commit(s) since %s change governing files:\n\n' "$count" "$baseline"
+    git -C "$OPENCLAW_DIR" -c color.ui=never log --stat -p --format='commit %h %ad  %an%n    %s' --date=short \
+      "$baseline..HEAD" -- "${GOVERNING[@]}" |
+      sed -E 's/("[^"]*([Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd])[^"]*"[[:space:]]*:[[:space:]]*)"[^"]*"/\1"<redacted>"/g'
+    printf '\n'
+  fi
+  printf 'head %s\n' "$head"
+}
+
+# accept <commit>: the owner reviewed everything up to <commit>. A governing
+# change committed after it stays for the next review.
+accept() {
+  local reviewed="$1" full
+  [[ "$reviewed" =~ ^[0-9a-f]{7,40}$ ]] || fail "usage: katabrain-agent-finish --accept <commit>" 64
+  full="$(git -C "$OPENCLAW_DIR" rev-parse --verify --quiet "$reviewed^{commit}")" ||
+    fail "$reviewed is not a commit of the agent's workspace" 64
+  git -C "$OPENCLAW_DIR" merge-base --is-ancestor "$full" HEAD ||
+    fail "$reviewed is not in the agent's current history" 64
+  git -C "$OPENCLAW_DIR" rev-parse --short "$full" > "$BASELINE_FILE"
+  log "governing-file baseline at $(cat "$BASELINE_FILE"), as reviewed"
+}
+
 case "${1:-}" in
+  --review)
+    review
+    exit 0
+    ;;
+  --accept)
+    accept "${2:-}"
+    exit 0
+    ;;
   --settle)
     commit_changes "KataBrain: settle after restart"
     exit 0
@@ -221,7 +268,9 @@ fi
 # gpt-4o-mini-transcribe, a model a key restricted to embedding and
 # transcription can be allowed (docs/telegram-agent.md). Without one, memory
 # search is keyword-only: OpenClaw would otherwise try OpenAI, find no key and
-# report the feature disabled. Whatever the owner configured is left alone.
+# report the feature disabled. Whatever the owner configured is left alone;
+# keyword-only, which kb chose for want of a key, ends when a key arrives.
+readonly KEYWORD_MEMORY_MARK="$OPENCLAW_DIR/.katabrain-keyword-memory"
 openai_key=0
 grep -Eq '^OPENAI_API_KEY=.+' "${ALPHACLAW_ROOT_DIR:-/data}/.env" 2>/dev/null && openai_key=1
 read -r memory_set audio_set < <(node -e '
@@ -233,8 +282,31 @@ read -r memory_set audio_set < <(node -e '
   console.log(memory, audio);' "$OPENCLAW_DIR/openclaw.json")
 if (( ! memory_set && ! openai_key )); then
   openclaw_live config set memory.search.provider '"none"' --strict-json >/dev/null
+  : > "$KEYWORD_MEMORY_MARK"
   changed+=(openclaw.json)
   log "the agent's own memory search is keyword-only (no OpenAI key); restart needed"
+fi
+if (( openai_key )) && [[ -f "$KEYWORD_MEMORY_MARK" ]]; then
+  if node -e 'process.exit(require(process.argv[1]).memory?.search?.provider === "none" ? 0 : 1)' \
+      "$OPENCLAW_DIR/openclaw.json"; then
+    openclaw_live config unset memory.search.provider >/dev/null
+    changed+=(openclaw.json)
+    log "the agent's own memory search now uses the OpenAI key; restart needed, then: ./kb openclaw memory index --force"
+  fi
+  rm -f "$KEYWORD_MEMORY_MARK"
+fi
+# OpenClaw's OpenAI plugin serves both, and plugins.allow is a hard gate: with
+# the key but not the plugin, embeddings and transcription stay off.
+if (( openai_key )); then
+  openai_allow="$(node -e '
+    const allow = require(process.argv[1]).plugins?.allow;
+    if (Array.isArray(allow) && !allow.includes("openai")) process.stdout.write(JSON.stringify([...allow, "openai"]));' \
+    "$OPENCLAW_DIR/openclaw.json")"
+  if [[ -n "$openai_allow" ]]; then
+    openclaw_live config set plugins.allow "$openai_allow" --strict-json >/dev/null
+    changed+=(openclaw.json)
+    log "allowed OpenClaw's OpenAI plugin, for memory search and voice notes; restart needed"
+  fi
 fi
 if (( ! audio_set && openai_key )); then
   openclaw_live config set tools.media.models \

@@ -31,6 +31,7 @@ kb_cmd_up() {
   ok "brain healthy on http://localhost:$KATABRAIN_PORT"
 
   kb_activate_persistence
+  kb_restamp_restored
 
   step "Self-check"
   local rc=0
@@ -65,6 +66,23 @@ kb_cmd_up() {
 # Gbrain refuses page writes until a managed writer owns each source. Turning
 # that on needs the brain stopped, so it runs once, in a one-off container,
 # and never again once the brain reports it enabled.
+# A restore re-creates the brain's knowledge checkout with a new directory
+# identity, which managed persistence refuses (every maintenance cycle fails
+# with recovery_required) until it is re-stamped. kb restore leaves
+# restamp.pending for the kb up that follows it; kb doctor --fix re-stamps a
+# checkout re-created any other way.
+kb_restamp_restored() {
+  [[ -f "$KB_CONFIG_DIR/restamp.pending" ]] || return 0
+  step "Re-stamping the restored knowledge checkout"
+  local out
+  out="$(kb_compose exec -T -u bun gbrain gbrain-restamp 2>&1)" || {
+    printf '%s\n' "$out" | sed 's/^/  /' >&2
+    die "the restored checkout could not be re-stamped; ./kb doctor"
+  }
+  rm -f "$KB_CONFIG_DIR/restamp.pending"
+  ok "managed persistence accepts the restored checkout"
+}
+
 kb_activate_persistence() {
   local enabled
   enabled="$(kb_compose exec -T -u bun gbrain sh -c 'gbrain sources writer status --json | jq -r .enabled')" ||

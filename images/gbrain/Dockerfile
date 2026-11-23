@@ -82,6 +82,7 @@ COPY supervisor.sh /usr/local/bin/gbrain-supervisor
 COPY gbrain-wrapper.sh /usr/local/bin/gbrain
 COPY selfcheck.sh /usr/local/bin/gbrain-selfcheck
 COPY activate-persistence.sh /usr/local/bin/gbrain-activate-persistence
+COPY restamp.sh /usr/local/bin/gbrain-restamp
 RUN chmod 0644 /usr/local/lib/katabrain/secrets.sh \
     && chmod 0755 \
       /usr/local/bin/gbrain \
@@ -89,6 +90,8 @@ RUN chmod 0644 /usr/local/lib/katabrain/secrets.sh \
       /usr/local/bin/gbrain-supervisor \
       /usr/local/bin/gbrain-selfcheck \
       /usr/local/bin/gbrain-activate-persistence \
+      /usr/local/bin/gbrain-restamp \
+    && bash -n /usr/local/bin/gbrain-restamp \
     && gbrain --version
 
 EXPOSE 3131

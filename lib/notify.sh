@@ -188,6 +188,12 @@ kb_notify_collect_agent() {
   if "$KB_DOCKER" logs --since 35m "$(kb_agent_container)" 2>&1 | grep -q 'returned a billing error'; then
     alert "The agent's model provider refused for billing (no credit left?); the agent cannot answer. Top up, then: ./kb compose restart agent"
   fi
+  # At its memory limit Docker restarts the agent, mid-conversation.
+  local mem
+  mem="$("$KB_DOCKER" stats --no-stream --format '{{.MemPerc}}' "$(kb_agent_container)" 2>/dev/null | tr -d '%' || true)"
+  if [[ "$mem" =~ ^[0-9]+(\.[0-9]+)?$ ]] && (( ${mem%.*} >= 85 )); then
+    alert "The agent uses ${mem%.*}% of its memory limit; at 100% Docker restarts it mid-conversation. ./kb compose restart agent frees it for now."
+  fi
 }
 
 # Fine-grained GitHub tokens expire; when one does, pushes stop quietly. GitHub

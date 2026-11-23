@@ -76,6 +76,19 @@ fi
   exit 64
 }
 
+# --- Checkout identity, per source ---------------------------------------------
+#
+# Managed persistence stamps each checkout with its directory's identity and
+# refuses one that changed (a restore re-creates it): every autopilot cycle
+# then fails with recovery_required. gbrain-restamp is the recovery.
+for i in "${!CHECK_IDS[@]}"; do
+  c_path="${CHECK_PATHS[$i]}"
+  [[ -f "$c_path/.gbrain-owner.json" ]] || continue
+  if [[ "$(jq -r '"\(.device) \(.inode)"' "$c_path/.gbrain-owner.json" 2>/dev/null)" != "$(stat -c '%d %i' "$c_path" 2>/dev/null)" ]]; then
+    note_degraded "source ${CHECK_IDS[$i]}: its checkout was re-created (a restore?) and managed persistence refuses it until it is re-stamped; run ./kb doctor --fix"
+  fi
+done
+
 # --- Durability, per source --------------------------------------------------
 #
 # Untracked files count: one untracked file is enough to stop the pull. A

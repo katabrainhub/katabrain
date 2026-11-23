@@ -105,8 +105,14 @@ while you are logged out.
   allowed, and anything else asks first. On Telegram, asking means refusing,
   since there is nobody to approve it.
 - Changes to its instructions (`AGENTS.md`, `SOUL.md`, `USER.md`,
-  `IDENTITY.md`, `openclaw.json`) are flagged by its hourly self-check until
-  you review them; see `./kb status`.
+  `IDENTITY.md`, the memory contract and skills, `openclaw.json`) are flagged
+  by its hourly self-check until you review them with `./kb agent review`. It
+  shows each change (values of secret-looking keys redacted) and, on your yes,
+  records what you reviewed. Accept only changes you or a kb step made.
+- Its brain credential reads and writes memory and nothing else: it cannot
+  register clients, change scopes or see the job queue. Its rules tell it never
+  to ask you to widen that; administer the brain from this machine with
+  `./kb gbrain` instead.
 - Its workspace repository holds no secrets: AlphaClaw keeps provider keys and
   the bot token in the agent's own volume.
 - It runs as root inside its container, so OpenClaw never offers
@@ -120,7 +126,8 @@ real state and with the gateway's token, so commands that talk to the running
 gateway work too (`./kb openclaw status`, `./kb openclaw plugins list`).
 The gateway's own dashboard asks for that token: `./kb agent token | pbcopy`
 copies it without showing it. `./kb gbrain <command>` does the same for the
-brain.
+brain. Commands that call a model provider, such as
+`./kb openclaw memory index`, get the provider keys AlphaClaw holds.
 
 ## The agent's own memory, and voice notes
 
@@ -150,8 +157,9 @@ a key that can do little else. In OpenAI's dashboard:
    allowing model capabilities only.
 
 Paste it in the agent's dashboard (`./kb open agent`) under the AI provider
-keys as `OPENAI_API_KEY`. Then run `./kb up` (it configures both and restarts
-the agent) and build the memory index once:
+keys as `OPENAI_API_KEY`. Then run `./kb up`: it allows OpenClaw's OpenAI
+plugin, turns on search by meaning and transcription, and restarts the agent.
+Build the memory index once:
 
 ```sh
 ./kb openclaw memory index --force --agent main

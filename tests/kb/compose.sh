@@ -23,7 +23,7 @@ render() {
     local v
     for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT \
         SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET TUNNEL_TOKEN; do
-      export "KATABRAIN_SECRET_$v=placeholder-$v"
+      export "KATABRAIN_SECRET_$v=placeholder-$v" "KATABRAIN_REV_$v=rev-$v"
     done
     docker compose -f "$root/compose.yaml" config --format json "$@"
   )
@@ -118,5 +118,15 @@ if q '.services[].environment // {} | to_entries[] | .value' | grep -q placehold
   die "a secret leaked into a service's environment"
 fi
 ok "the tunnel: its profile only, no port, its token as a file, read-only; the brain and agent move to https"
+
+# Every service that mounts secrets names each one's digest in its label, in
+# mount order, so a rotation recreates exactly the services that use it.
+mismatch="$(q '.services | to_entries[] | select(.value.secrets) |
+  select((.value.labels["io.katabrain.secrets"] // "") != (.value.secrets | map("rev-" + (.source | ascii_upcase)) | join("."))) | .key')"
+[[ -z "$mismatch" ]] || die "these services' io.katabrain.secrets label does not match the secrets they mount: $mismatch"
+if q '.services[].labels // {} | to_entries[] | .value' | grep -q placeholder-; then
+  die "a secret value reached a label"
+fi
+ok "each service labels the digests of exactly the secrets it mounts"
 
 echo "all compose checks passed"

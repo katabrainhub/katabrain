@@ -9,7 +9,11 @@
 # Secrets reach the containers as Compose secrets: each value is copied into
 # its container as a file under /run/secrets, so it is never written to a file
 # on the host and never shows in `docker inspect`. The brain image turns the
-# files into the environment variables Gbrain reads.
+# files into the environment variables Gbrain reads. Compose does not compare
+# a secret's value when it decides whether a container is current, so each
+# service's io.katabrain.secrets label carries a short digest of every secret
+# it mounts, in the order it mounts them: a rotated secret changes the label,
+# and the next ./kb up recreates that service.
 #
 # Data lives in named volumes inside Docker's own disk; `./kb down` keeps them.
 # Backups arrive in milestone 6.
@@ -25,7 +29,9 @@ services:
     # An index digest, so it resolves on arm64 and amd64 alike. The image ships
     # vector, pg_trgm and pgcrypto, the extensions Gbrain's schema creates.
     image: ${PGVECTOR_IMAGE:?run through ./kb}
-    labels: {io.katabrain.kb: "1"}
+    labels:
+      io.katabrain.kb: "1"
+      io.katabrain.secrets: "${KATABRAIN_REV_POSTGRES_PASSWORD-}"
     restart: unless-stopped
     environment:
       POSTGRES_USER: gbrain
@@ -76,7 +82,9 @@ services:
     # Built from this repository (./kb up builds it) until releases publish
     # images; never pulled, so no registry image can stand in for it.
     pull_policy: never
-    labels: {io.katabrain.kb: "1"}
+    labels:
+      io.katabrain.kb: "1"
+      io.katabrain.secrets: "${KATABRAIN_REV_DATABASE_URL-}.${KATABRAIN_REV_OPENAI_API_KEY-}.${KATABRAIN_REV_ANTHROPIC_API_KEY-}.${KATABRAIN_REV_ADMIN_TOKEN-}.${KATABRAIN_REV_GITHUB_PAT-}"
     restart: unless-stopped
     environment:
       # The brain listens on the same port inside and outside the container.
@@ -91,6 +99,11 @@ services:
       GBRAIN_GIT_AUTHOR_EMAIL: ${KATABRAIN_GIT_AUTHOR_EMAIL:-katabrain@localhost}
       # Off only for `kb restore --test`'s throwaway brain, which must not sync.
       GBRAIN_AUTOPILOT_ENABLED: ${KATABRAIN_AUTOPILOT:-true}
+      # One persistence consumer per host: autopilot's jobs worker defers to
+      # the serve's instead of running its own beside it, which preceded every
+      # queue wedge Gbrain has seen (#6317; doctor's two_consumers_on_host).
+      # Gbrain ships it off while it measures.
+      GBRAIN_SINGLE_CONSUMER: "1"
     secrets:
       # Targets are the variable names Gbrain reads; readable by the bun user
       # (1000), which every Gbrain process runs as.
@@ -159,7 +172,9 @@ services:
         ALPHACLAW_VERSION: ${ALPHACLAW_VERSION:?}
         OPENCLAW_VERSION: ${OPENCLAW_VERSION:?}
     pull_policy: never
-    labels: {io.katabrain.kb: "1"}
+    labels:
+      io.katabrain.kb: "1"
+      io.katabrain.secrets: "${KATABRAIN_REV_SETUP_PASSWORD-}.${KATABRAIN_REV_GATEWAY_TOKEN-}.${KATABRAIN_REV_WEBHOOK_TOKEN-}.${KATABRAIN_REV_AGENT_CLIENT_SECRET-}"
     restart: unless-stopped
     environment:
       PORT: "3000"
@@ -189,9 +204,11 @@ services:
       - agent-data:/data
     ports:
       - "127.0.0.1:${KATABRAIN_AGENT_PORT:-3000}:3000"
-    # Steady use is ~0.5 GB; the cap catches the dashboard's pairing subprocess
-    # spike, restarting the container rather than pushing the host into swap.
-    mem_limit: 3g
+    # OpenClaw 2026.10's gateway settles near 2 GB (its worker threads and the
+    # agent's memory index), plus spikes from the dashboard's subprocesses. The
+    # cap restarts the container rather than push the host into swap; kb's
+    # alerts warn at 85% of it.
+    mem_limit: 4g
     # Runs as root (docs/adr/0001-agent-privileges.md). Nothing it runs can
     # gain privileges through a setuid binary, and it keeps none of the
     # capabilities it never uses.
@@ -233,7 +250,9 @@ services:
   tunnel:
     image: ${CLOUDFLARED_IMAGE:?}
     profiles: [tunnel]
-    labels: {io.katabrain.kb: "1"}
+    labels:
+      io.katabrain.kb: "1"
+      io.katabrain.secrets: "${KATABRAIN_REV_TUNNEL_TOKEN-}"
     restart: unless-stopped
     # Metrics on loopback only, for the healthcheck.
     command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]

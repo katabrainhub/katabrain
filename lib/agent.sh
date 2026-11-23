@@ -23,7 +23,8 @@ kb_cmd_agent() {
     finish) kb_brain_prepare; kb_require_secret_store; kb_agent_require_running; kb_agent_finish ;;
     password) kb_agent_password "$@" ;;
     token) kb_agent_token "$@" ;;
-    *) die "usage: ./kb agent pair | finish | password | token" ;;
+    review) kb_agent_review "$@" ;;
+    *) die "usage: ./kb agent pair | finish | review | password | token" ;;
   esac
 }
 
@@ -234,6 +235,44 @@ kb_cmd_openclaw() {
 
 # ./kb agent token: the gateway's token, for its dashboard's secret field
 # (./kb agent token | pbcopy).
+# kb agent review [--yes]: the changes to the agent's governing files (its
+# instructions, the memory contract and skills, openclaw.json) since the last
+# review, which the agent self-check holds until the owner accepts them.
+# Accepting records the head reviewed; a change made meanwhile stays for the
+# next review.
+kb_agent_review() {
+  local yes=0
+  case "${1:-}" in
+    "") ;;
+    --yes) yes=1 ;;
+    *) die "usage: ./kb agent review [--yes]" ;;
+  esac
+  kb_brain_prepare
+  kb_agent_require_running
+
+  step "Changes to the agent's governing files since your last review"
+  local out head
+  out="$(kb_compose exec -T agent katabrain-agent-finish --review)" ||
+    die "the agent could not list its changes; see the lines above"
+  head="$(sed -n 's/^head \([0-9a-f]\{7,40\}\)$/\1/p' <<<"$out" | tail -n 1)"
+  [[ -n "$head" ]] || die "the agent reported no head"
+  out="$(sed '$d' <<<"$out")"
+  if [[ -z "$out" ]]; then
+    ok "nothing awaits your review"
+    return 0
+  fi
+  printf '%s\n' "$out"
+  say "  These changes are your agent's standing instructions and configuration:"
+  say "  accept them only if you, or a kb step you ran, made them."
+  if (( ! yes )) && ! confirm "Accept them as reviewed, up to $head"; then
+    say "  Left for review; the self-check keeps reporting them."
+    return 0
+  fi
+  kb_compose exec -T agent katabrain-agent-finish --accept "$head" >/dev/null ||
+    die "could not record the review"
+  ok "reviewed up to $head; the self-check now checks from there"
+}
+
 kb_agent_token() {
   [[ $# -eq 0 ]] || die "usage: ./kb agent token"
   kb_load_settings
