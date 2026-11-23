@@ -204,6 +204,20 @@ if [[ -n "$provider_allow" ]]; then
   log "allowed the model provider's plugin; restart needed"
 fi
 
+# The agent's own memory search (its notes and conversations, not the user's
+# memory, which is the brain) is keyword-only: with no provider set, OpenClaw
+# tries OpenAI embeddings, finds no key (the agent holds only the model's) and
+# reports the feature disabled. An embedding provider the owner sets
+# (docs/telegram-agent.md) is left alone.
+if ! node -e '
+  const c = require(process.argv[1]);
+  process.exit(c.memory?.search?.provider || c.agents?.defaults?.memorySearch?.provider ? 0 : 1);' \
+    "$OPENCLAW_DIR/openclaw.json"; then
+  openclaw_live config set memory.search.provider '"none"' --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "the agent's own memory search is keyword-only; restart needed"
+fi
+
 # A chat channel must not rewrite the agent's configuration on its own
 # authority.
 if grep -q '"telegram"' "$OPENCLAW_DIR/openclaw.json" &&
