@@ -77,6 +77,13 @@ STUB_RUNNING=false kb notify summary --print > "$work/down" 2>&1 || true
 grep -q 'The brain is not running. Start it with: ./kb up' "$work/down" || die "a stopped brain was not reported: $(cat "$work/down")"
 ok "a stopped brain is reported, not hidden"
 
+before="$(grep -c '^--- ' "$STUB_DIR/telegram-sent")"
+out="$(kb notify test 2>&1)" || die "notify test failed: $out"
+[[ "$(grep -c '^--- ' "$STUB_DIR/telegram-sent")" == $(( before + 1 )) ]] && tail -2 "$STUB_DIR/telegram-sent" |
+  grep -q 'notifications reach you here' || die "notify test sent nothing to the paired chat: $out"
+grep -q "sent to @kb_test_bot's chat with you" <<<"$out" || die "notify test did not say it was sent: $out"
+ok "notify test sends one message to the paired chat"
+
 # Scheduling, with launchctl and systemctl stubbed and HOME in the scratch area.
 mkdir -p "$work/bin" "$work/home"
 for tool in launchctl systemctl; do

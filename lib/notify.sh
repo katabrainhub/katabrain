@@ -28,7 +28,15 @@ kb_cmd_notify() {
   case "$sub" in
     summary) kb_notify_summary "$print" ;;
     alerts) kb_notify_alerts "$print" ;;
-    test) kb_notify_send_or_print 0 "KataBrain ($KB_INSTANCE): notifications reach you here." ;;
+    test)
+      kb_load_settings
+      kb_require_secret_store
+      kb_notify_send_or_print "$print" "KataBrain ($KB_INSTANCE): notifications reach you here."
+      if (( ! print )); then
+        ok "sent to @$KATABRAIN_TELEGRAM_BOT's chat with you"
+        next "nothing; the morning summary and the alerts arrive the same way"
+      fi
+      ;;
     schedule) kb_notify_schedule "${at:-07:30}" ;;
     unschedule) kb_notify_unschedule ;;
     *) die "usage: ./kb notify summary|alerts|test [--print] | schedule [HH:MM] | unschedule" ;;

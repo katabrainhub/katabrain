@@ -175,8 +175,10 @@ kb_backup_volume() {
       "$KB_DOCKER" pause "$container" >/dev/null 2>&1; then
     KB_PAUSED+=" $container"
   fi
+  # GNU tar skips the sockets a running brain keeps under .gbrain/run, which a
+  # restore does not need; it need not say so for each one.
   "$KB_DOCKER" run --rm --network none -v "$volume:/data:ro" --entrypoint tar "$PGVECTOR_IMAGE" \
-    -C /data -cf - . > "$out" || die "could not archive $volume"
+    --warning=no-file-ignored -C /data -cf - . > "$out" || die "could not archive $volume"
   if [[ " $KB_PAUSED " == *" $container "* ]]; then
     "$KB_DOCKER" unpause "$container" >/dev/null 2>&1 || warn "could not unpause $container: docker unpause $container"
     KB_PAUSED="${KB_PAUSED/ $container/}"
@@ -293,8 +295,11 @@ kb_restore() {
 # autopilot, and has its own database password and port.
 kb_restore_test() {
   local work="$1" want_pages="$2" want_clients="$3"
-  local project="${KB_INSTANCE}-restoretest" port cfg
+  local project="${KB_INSTANCE}-restoretest" port cfg password admin_token
   port="$(kb_free_port 3190)"
+  # The throwaway brain's own credentials, made once: Postgres keeps the
+  # password it was first started with, and every later command must use it.
+  password="$(openssl rand -hex 24)" admin_token="$(openssl rand -hex 32)"
   cfg="$work/test-config"
   mkdir -p "$cfg"
   cp "$work/config/sources.json" "$cfg/sources.json"
@@ -305,7 +310,7 @@ kb_restore_test() {
       unset COMPOSE_PROFILES
       export COMPOSE_PROJECT_NAME="$project" KATABRAIN_CONFIG_DIR="$cfg" KATABRAIN_PORT="$port" KATABRAIN_AUTOPILOT=false \
         KATABRAIN_BRAIN_URL="http://localhost:$port" KATABRAIN_BRAIN_RELAY_TARGET="gbrain:$port"
-      kb_restore_test_secrets "$work"
+      kb_restore_test_secrets "$work" "$password" "$admin_token"
       exec "$KB_DOCKER" compose --project-directory "$KB_ROOT" -f "$KB_ROOT/compose.yaml" "$@"
     )
   }
@@ -354,14 +359,14 @@ kb_restore_test() {
 
 # The throwaway brain's secrets: the backup's own model keys (proving the
 # secrets in the file restore too), and new values for the rest.
+# kb_restore_test_secrets <work> <database password> <admin token>
 kb_restore_test_secrets() {
-  local work="$1" password
-  password="$(openssl rand -hex 24)"
+  local work="$1" password="$2" admin_token="$3"
   export KATABRAIN_SECRET_POSTGRES_PASSWORD="$password"
   export KATABRAIN_SECRET_DATABASE_URL="postgresql://gbrain:${password}@postgres:5432/gbrain?sslmode=disable"
   export KATABRAIN_SECRET_OPENAI_API_KEY="$(sed -n 's/^openai-api-key=//p' "$work/secrets.env")"
   export KATABRAIN_SECRET_ANTHROPIC_API_KEY="$(sed -n 's/^anthropic-api-key=//p' "$work/secrets.env")"
-  export KATABRAIN_SECRET_ADMIN_TOKEN="$(openssl rand -hex 32)"
+  export KATABRAIN_SECRET_ADMIN_TOKEN="$admin_token"
   export KATABRAIN_SECRET_GITHUB_PAT="restore-test-cannot-push"
 }
 
