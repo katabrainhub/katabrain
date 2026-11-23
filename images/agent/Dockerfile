@@ -1,57 +1,17 @@
 # syntax=docker/dockerfile:1.7
 #
 # The KataBrain agent: AlphaClaw (OpenClaw) with the Gbrain thin client at the
-# release the brain runs. Build with scripts/build-image.sh agent or ./kb up,
-# which pass the pins from versions.env and the `probe`
-# (clients/katabrain-memory/tests) and `shared` (images/shared) build contexts.
-# No ARG has a default.
+# release the brain runs, taken from the client layer (images/client) the way
+# integrations/openclaw tells any AlphaClaw to. The client layer's build runs
+# Gbrain's thin-client suite and the KataBrain probes at the pinned commit.
+# Build with scripts/build-image.sh agent or ./kb up, which pass the pins from
+# versions.env and the `client` (the client layer's /opt/katabrain) and
+# `shared` (images/shared) build contexts. No ARG has a default.
 
 # Global ARGs: Docker resolves only these in FROM lines. An ARG declared after a
 # FROM is scoped to that stage and would expand to an empty digest there.
-ARG BUN_VERSION
-ARG BUN_DIGEST
 ARG NODE_VERSION
 ARG NODE_DIGEST
-
-FROM oven/bun:${BUN_VERSION}-slim@${BUN_DIGEST} AS gbrain-builder
-
-# pipefail: `git archive | tar` below must fail the build if git fails.
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
-ARG GBRAIN_VERSION
-ARG GBRAIN_COMMIT
-
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       ca-certificates \
-       git \
-       tar \
-    && rm -rf /var/lib/apt/lists/*
-
-# The client is the pristine pinned tree. Gbrain's thin-client suite and the
-# KataBrain probes run here, so an image whose client would ask for a local
-# database cannot be built. The probe is copied in untracked, so `git archive`
-# leaves it out of the runtime tree.
-RUN test -n "${GBRAIN_VERSION}" && test -n "${GBRAIN_COMMIT}" \
-    && git clone --no-checkout https://github.com/garrytan/gbrain.git /opt/gbrain-src \
-    && git -C /opt/gbrain-src checkout --detach "${GBRAIN_COMMIT}" \
-    && test "$(git -C /opt/gbrain-src rev-parse HEAD)" = "${GBRAIN_COMMIT}" \
-    && test "$(bun -e 'console.log(require("/opt/gbrain-src/package.json").version)')" = "${GBRAIN_VERSION}"
-
-# `probe` is a named build context (clients/katabrain-memory/tests), not a stage.
-# hadolint ignore=DL3022
-COPY --from=probe thin-client-probe.test.ts /opt/gbrain-src/test/katabrain-thin-client-probe.test.ts
-
-WORKDIR /opt/gbrain-src
-RUN bun install --frozen-lockfile \
-    && bun test --timeout 15000 \
-       test/cli-dispatch-thin-client.test.ts \
-       test/katabrain-thin-client-probe.test.ts \
-    && bun run build \
-    && mkdir -p /opt/gbrain-runtime/bin \
-    && git archive "$(git write-tree)" | tar -x -C /opt/gbrain-runtime \
-    && cp /opt/gbrain-src/bin/gbrain /opt/gbrain-runtime/bin/gbrain \
-    && /opt/gbrain-runtime/bin/gbrain --version
 
 FROM node:${NODE_VERSION}-slim@${NODE_DIGEST}
 
@@ -104,13 +64,18 @@ ENV PATH="/app/node_modules/.bin:$PATH" \
     GBRAIN_REVISION=${GBRAIN_COMMIT} \
     OPENCLAW_VERSION=${OPENCLAW_VERSION}
 
-COPY --from=gbrain-builder /opt/gbrain-runtime /opt/gbrain
-WORKDIR /opt/gbrain
+# The thin client is one compiled file. It keeps the path the exec allowlist and
+# the workspace files name, as a regular file: an allowlist matches the path
+# it runs, not a symlink's target.
+# hadolint ignore=DL3022
+COPY --from=client /opt/katabrain/bin/gbrain-thin /opt/gbrain/bin/gbrain
+# hadolint ignore=DL3022
+COPY --from=client /opt/katabrain/VERSION /opt/gbrain/VERSION
+# hadolint ignore=DL3022
+COPY --from=client /opt/katabrain/lib/brain-relay.js /usr/local/lib/katabrain/brain-relay.js
 RUN ln -s /opt/gbrain/bin/gbrain /usr/local/bin/gbrain \
     && test "$(gbrain --version)" = "gbrain ${GBRAIN_VERSION}" \
-    && ! grep -RFq 'KATABRAIN_PATCH' /opt/gbrain/src \
-    && test ! -e /opt/gbrain/test/katabrain-thin-client-probe.test.ts \
-    && gbrain skillpack list --json >/dev/null \
+    && grep -qx "commit ${GBRAIN_COMMIT}" /opt/gbrain/VERSION \
     && mkdir -p /data
 
 COPY entrypoint.sh /usr/local/bin/katabrain-entrypoint
@@ -123,8 +88,6 @@ COPY openclaw.sh /usr/local/bin/katabrain-openclaw
 # `shared` is a named build context (images/shared), like `probe`.
 # hadolint ignore=DL3022
 COPY --from=shared secrets.sh /usr/local/lib/katabrain/secrets.sh
-# hadolint ignore=DL3022
-COPY --from=shared brain-relay.js /usr/local/lib/katabrain/brain-relay.js
 COPY prepare-auth-store.mjs /usr/local/lib/katabrain/prepare-auth-store.mjs
 # The reviewed memory contract and skills `kb agent finish` installs into the
 # OpenClaw workspace, rendered with this image's thin-client path. They live in

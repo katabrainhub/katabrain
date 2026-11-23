@@ -125,7 +125,7 @@ done
 # --- 1. Thin client ------------------------------------------------------------
 
 log "configuring the Gbrain thin client"
-init="$(cd /opt/gbrain && GBRAIN_HOME=/data "$GBRAIN" init --mcp-only --non-interactive --force --json 2>&1)" ||
+init="$(GBRAIN_HOME=/data "$GBRAIN" init --mcp-only --non-interactive --force --json 2>&1)" ||
   fail "gbrain init --mcp-only failed: $(tail -3 <<<"$init")"
 grep -Eq '"oauth_secret_in_config"[[:space:]]*:[[:space:]]*false' <<<"$init" ||
   fail "the thin client wrote its secret to disk"

@@ -57,7 +57,8 @@ scripts/build-image.sh client katabrain-local/client:0.60.753.0
 ```
 
 The layer's Gbrain release must be the brain's: they move together, so pull a
-new layer when you update the brain.
+new layer when you update the brain. KataBrain's own agent image is built the
+same way (`images/agent/Dockerfile`).
 
 ## 4. Join the brain's network and set the environment
 

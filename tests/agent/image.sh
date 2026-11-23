@@ -37,11 +37,16 @@ if grep '^plugin @openclaw/' <<<"$versions" | grep -vq " $OPENCLAW_VERSION\$"; t
 fi
 ok "AlphaClaw $ALPHACLAW_VERSION with OpenClaw $OPENCLAW_VERSION, its bundled plugins at the same version"
 
-in_image 'test ! -e /opt/gbrain/test/katabrain-thin-client-probe.test.ts && ! grep -RFq KATABRAIN_PATCH /opt/gbrain/src' ||
-  die "the runtime tree carries the probe or a retired patch marker"
+# The thin client comes from the client layer, which builds and tests it: one
+# compiled file and its VERSION, no Gbrain source tree, owned by root.
+[[ "$(in_image 'cd /opt/gbrain && find . -mindepth 1 | sort | tr "\n" " "')" == "./VERSION ./bin ./bin/gbrain " ]] ||
+  die "/opt/gbrain holds more than the client layer's thin client: $(in_image 'find /opt/gbrain | head -5')"
+in_image "grep -qx 'commit $GBRAIN_COMMIT' /opt/gbrain/VERSION && test ! -L /opt/gbrain/bin/gbrain &&
+  test \"\$(stat -c %U:%a /opt/gbrain/bin/gbrain)\" = root:755" ||
+  die "the thin client is not the client layer's root-owned binary at $GBRAIN_COMMIT"
 in_image 'test -x /usr/local/bin/agent-selfcheck && test -x /usr/local/bin/katabrain-entrypoint' ||
   die "selfcheck or entrypoint missing"
-ok "pristine runtime tree; selfcheck and entrypoint installed"
+ok "the client layer's thin client at the pinned commit, no source tree; selfcheck and entrypoint installed"
 
 in_image 'test -x /usr/local/bin/katabrain-agent-finish && test -x /usr/local/bin/katabrain-agent-pair &&
   test -x /usr/local/bin/katabrain-agent-prepare && test -f /usr/local/lib/katabrain/prepare-auth-store.mjs &&
