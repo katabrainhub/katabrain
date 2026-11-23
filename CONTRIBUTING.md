@@ -55,6 +55,9 @@ KB_RELEASE_NOTE=One line users see before updating.
   update over to them.
 - Before tagging, rehearse the update from the previous release against a copy
   of a real brain: `kb backup`, `kb update --to vX.Y.Z`, `kb doctor`.
+- The release pull request also moves the `--branch` of the clone lines in
+  `README.md` and `docs/getting-started.md` to the new tag: new users start on
+  a release, and `kb update` takes them forward from there.
 
 Pushing the tag publishes the client layer to GHCR (`release.yml`).
 
