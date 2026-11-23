@@ -60,8 +60,20 @@ kb_notify_collect() {
     kb_notify_collect_agent
   fi
   kb_notify_collect_backup
+  kb_notify_collect_tunnel
   kb_notify_collect_release
   kb_notify_collect_tokens
+}
+
+# With remote access on, every failed check is an alert: the dashboard open
+# to the internet, or the brain unreachable for every client.
+kb_notify_collect_tunnel() {
+  kb_tunnel_on || return 0
+  local finding failed=0
+  while IFS= read -r finding; do
+    if [[ "$finding" == "fail "* ]]; then alert "Remote access: ${finding#fail }"; failed=1; fi
+  done < <(kb_tunnel_findings)
+  if (( ! failed )); then note "Remote access: https://$KATABRAIN_TUNNEL_HOSTNAME, /admin behind Cloudflare Access."; fi
 }
 
 # A failed update rolled back is an alert; a release that is waiting for you

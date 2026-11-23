@@ -158,11 +158,18 @@ readonly KB_SECRETS=(
   "webhook-token|generate|KATABRAIN_SECRET_WEBHOOK_TOKEN|the agent's webhook token|agent"
   "agent-client-secret|register|KATABRAIN_SECRET_AGENT_CLIENT_SECRET|the agent's own brain credential|agent"
   "backup-passphrase|backup|-|the recovery passphrase of your backups|brain"
+  "tunnel-token|ask|KATABRAIN_SECRET_TUNNEL_TOKEN|Cloudflare Tunnel token (Zero Trust → Networks → Tunnels → your tunnel)|tunnel"
 )
 
-# The secrets this instance uses: the brain's, plus the agent's when it has one.
+# The secrets this instance uses: the brain's, plus the agent's when it has
+# one, plus the tunnel's while remote access is set up.
 kb_secret_in_use() {
-  [[ "$(secret_field "$1" 5)" == brain || "${KATABRAIN_AGENT:-}" == yes ]]
+  case "$(secret_field "$1" 5)" in
+    brain) return 0 ;;
+    agent) [[ "${KATABRAIN_AGENT:-}" == yes ]] ;;
+    tunnel) [[ -n "${KATABRAIN_TUNNEL_HOSTNAME:-}" ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 secret_field() { # secret_field <name> <1-5>
@@ -205,6 +212,7 @@ secret_shape() {
     admin-token|gateway-token|webhook-token) [[ "$2" =~ ^[A-Za-z0-9_-]{32,}$ ]] ;;
     postgres-password|setup-password|backup-passphrase) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
     agent-client-secret) [[ "$2" =~ ^[A-Za-z0-9_.~-]{16,}$ ]] ;;
+    tunnel-token) [[ "$2" =~ ^eyJ[A-Za-z0-9+/=_-]{40,}$ ]] ;;
     *) return 1 ;;
   esac
 }
@@ -282,6 +290,18 @@ check_github_pat() {
 # KB_TELEGRAM_BOT. The token is part of the URL, so the URL reaches curl as
 # its config on stdin (-K -), never on its command line.
 KB_TELEGRAM_BOT=""
+# A Cloudflare Tunnel token is base64 JSON naming the account (a), the tunnel
+# (t) and its secret (s). Decoded locally; nothing is sent anywhere.
+check_tunnel_token() {
+  local json
+  json="$(printf '%s' "$1" | openssl base64 -d -A 2>/dev/null)" || json=""
+  if [[ "$json" == *'"a"'* && "$json" =~ \"t\"[[:space:]]*:[[:space:]]*\"[0-9a-f-]{36}\" && "$json" == *'"s"'* ]]; then
+    return 0
+  fi
+  KB_CHECK_PROBLEM="not a tunnel token; copy it from the tunnel's install command (the long string after --token)"
+  return 1
+}
+
 check_telegram_token() {
   local body code
   body="$(mktemp)"
@@ -428,6 +448,7 @@ kb_prompt_secret() {
         ;;
       agent-github-pat) check_agent_repo "$value" "$KATABRAIN_AGENT_REPO" || rc=$? ;;
       telegram-bot-token) check_telegram_token "$value" || rc=$? ;;
+      tunnel-token) check_tunnel_token "$value" || rc=$? ;;
     esac
     case "$rc" in
       0) ok "$what accepted" >&2 ;;

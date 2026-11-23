@@ -32,6 +32,11 @@ AlphaClaw? Add the brain to it with one `COPY --from` line:
 running, `./kb open brain` opens the brain's dashboard, and `./kb help` lists
 the rest. Every command ends by printing the next step.
 
+Keeping it running: encrypted [backups](docs/backups.md) you can prove
+restore, [updates](docs/updates.md) that roll back when a release does not
+start, `./kb doctor --fix`, and opt-in [remote access](docs/remote-access.md)
+with the dashboard behind Cloudflare Access.
+
 ## How it fits together
 
 ```

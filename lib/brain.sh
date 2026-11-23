@@ -37,6 +37,13 @@ kb_cmd_up() {
     warn "./kb status shows it again."
   fi
 
+  if kb_tunnel_on; then
+    step "Starting the tunnel to https://$KATABRAIN_TUNNEL_HOSTNAME"
+    kb_compose_secrets up --detach --wait --wait-timeout 120 tunnel ||
+      die "the tunnel did not connect, and every client reaches the brain through it; ./kb compose logs tunnel"
+    ok "tunnel connected"
+  fi
+
   if kb_agent_enabled; then
     kb_agent_up
     if [[ -z "${KATABRAIN_TELEGRAM_CHAT_ID:-}" ]]; then
@@ -95,6 +102,13 @@ kb_cmd_status() {
   say "  config     $KB_CONFIG_DIR"
   say "  knowledge  $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO") ($KATABRAIN_KNOWLEDGE_BRANCH)"
   say "  Gbrain     $GBRAIN_VERSION"
+  if kb_tunnel_on; then
+    say "  reachable  https://$KATABRAIN_TUNNEL_HOSTNAME ${KB_DIM}(Cloudflare Tunnel; ./kb tunnel check)${KB_RESET}"
+  elif [[ -n "${KATABRAIN_TUNNEL_HOSTNAME:-}" ]]; then
+    say "  reachable  this machine only ${KB_DIM}(remote access not finished: ./kb tunnel setup)${KB_RESET}"
+  else
+    say "  reachable  this machine only"
+  fi
   local release available="" label=""
   if release="$(kb_current_release 2>/dev/null)"; then
     if [[ -f "$KB_CONFIG_DIR/update.available" ]]; then read -r available label < "$KB_CONFIG_DIR/update.available" || true; fi

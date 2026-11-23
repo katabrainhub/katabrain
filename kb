@@ -30,6 +30,8 @@ source "$KB_ROOT/lib/backup.sh"
 source "$KB_ROOT/lib/update.sh"
 # shellcheck source=lib/doctor.sh
 source "$KB_ROOT/lib/doctor.sh"
+# shellcheck source=lib/tunnel.sh
+source "$KB_ROOT/lib/tunnel.sh"
 
 kb_help() {
   cat <<EOF
@@ -49,6 +51,7 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb restore [--test] FILE    put a backup back, or prove it restores in a throwaway brain
   ./kb update [--check]         the newest release, with a backup first and a rollback on failure
   ./kb doctor [--fix]           everything checked in one pass; --fix repairs what kb can
+  ./kb tunnel setup|check|off   remote access through a Cloudflare Tunnel, /admin behind Access
   ./kb secrets [list]           which secrets are stored (never their values)
   ./kb secrets rotate <name>    replace one, then ./kb up
   ./kb down                     stop everything; your data stays
@@ -75,6 +78,7 @@ main() {
     restore) kb_cmd_restore "$@" ;;
     update) kb_cmd_update "$@" ;;
     doctor) kb_cmd_doctor "$@" ;;
+    tunnel) kb_cmd_tunnel "$@" ;;
     secrets) kb_cmd_secrets "$@" ;;
     compose) kb_cmd_compose "$@" ;;
     help|-h|--help) kb_help ;;

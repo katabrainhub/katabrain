@@ -116,6 +116,7 @@ copy of the skill, so its captures carry that terminal's credential.
 | `./kb restore --test FILE` | proves a backup restores, without touching your brain |
 | `./kb update` | the newest release, with a backup first and a rollback if it fails ([updates](updates.md)) |
 | `./kb doctor` | everything checked in one pass; `./kb doctor --fix` repairs what it can |
+| `./kb tunnel setup` | remote access on your own hostname, through a Cloudflare Tunnel ([remote access](remote-access.md)) |
 | `./kb secrets` | which secrets are stored (never their values) |
 | `./kb secrets rotate openai-api-key` | replace a key, then `./kb up` |
 | `./kb down` / `./kb up` | stop and start; your data stays |
@@ -126,8 +127,9 @@ machine only. On a Linux server, `./kb open brain` prints the login link; open
 it from your own machine through `ssh -L 3131:localhost:3131 <server>`.
 
 To talk to your brain from Telegram, add the agent:
-[the Telegram agent](telegram-agent.md). Remote access is on the
-[roadmap](../ROADMAP.md).
+[the Telegram agent](telegram-agent.md). To reach the brain from elsewhere,
+on a hostname of yours with its dashboard behind Cloudflare Access:
+[remote access](remote-access.md).
 
 ## Privacy, honestly
 

@@ -113,6 +113,7 @@ kb_doctor_run() {
   step "Services"
   local service container state health any_down=0 services="postgres gbrain"
   if kb_agent_enabled; then services+=" agent"; fi
+  if kb_tunnel_on; then services+=" tunnel"; fi
   for service in $services; do
     container="$KB_INSTANCE-$service-1"
     state="$("$KB_DOCKER" inspect -f '{{.State.Status}}' "$container" 2>/dev/null || printf 'missing')"
@@ -151,6 +152,21 @@ kb_doctor_run() {
     done <<<"$degraded"
     if [[ -z "${KATABRAIN_TELEGRAM_CHAT_ID:-}" ]]; then
       doc_warn "no Telegram account is paired" "./kb agent pair"
+    fi
+  fi
+
+  if [[ -n "${KATABRAIN_TUNNEL_HOSTNAME:-}" ]]; then
+    step "Remote access"
+    if ! kb_tunnel_on; then
+      doc_warn "set up for https://$KATABRAIN_TUNNEL_HOSTNAME, but not finished" "./kb tunnel setup"
+    else
+      local finding
+      while IFS= read -r finding; do
+        case "$finding" in
+          "ok "*) doc_ok "${finding#ok }" ;;
+          "fail "*) doc_fail "${finding#fail }" "docs/remote-access.md" ;;
+        esac
+      done < <(kb_tunnel_findings)
     fi
   fi
 

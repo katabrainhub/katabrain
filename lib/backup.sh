@@ -303,7 +303,8 @@ kb_restore_test() {
     (
       kb_compose_env
       unset COMPOSE_PROFILES
-      export COMPOSE_PROJECT_NAME="$project" KATABRAIN_CONFIG_DIR="$cfg" KATABRAIN_PORT="$port" KATABRAIN_AUTOPILOT=false
+      export COMPOSE_PROJECT_NAME="$project" KATABRAIN_CONFIG_DIR="$cfg" KATABRAIN_PORT="$port" KATABRAIN_AUTOPILOT=false \
+        KATABRAIN_BRAIN_URL="http://localhost:$port" KATABRAIN_BRAIN_RELAY_TARGET="gbrain:$port"
       kb_restore_test_secrets "$work"
       exec "$KB_DOCKER" compose --project-directory "$KB_ROOT" -f "$KB_ROOT/compose.yaml" "$@"
     )

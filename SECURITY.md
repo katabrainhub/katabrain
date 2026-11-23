@@ -26,6 +26,11 @@ projects; we will help route a report if you are unsure.
   hands secrets over on stdin or in the environment of the one process that
   needs them, never on a command line, and they reach containers as Compose
   secrets (files inside the container, absent from `docker inspect`).
+- **Remote access is opt-in, and its dashboard is behind Cloudflare Access.**
+  `kb tunnel setup` turns it on only after it has seen `/admin` redirect to
+  Access from the internet's side; `kb doctor` and the half-hourly alerts
+  repeat that check. The tunnel dials out, so no port opens; its token is a
+  Compose secret, and its container runs read-only without capabilities.
 - **Backups are encrypted.** A `kb backup` file holds the secrets and the
   data, under AES-256 with a key derived from the recovery passphrase in your
   keychain. Keep that passphrase in a password manager: without it a backup
