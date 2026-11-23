@@ -28,6 +28,11 @@ record_env() {
     compgen -e | grep -E '^(KATABRAIN_SECRET_|GBRAIN_REMOTE_CLIENT_SECRET$|COMPOSE_PROJECT_NAME$|KATABRAIN_CONFIG_DIR$)' | sort
     printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}"
     printf 'brain-url=%s relay=%s\n' "${KATABRAIN_BRAIN_URL:-}" "${KATABRAIN_BRAIN_RELAY_TARGET-unset}"
+    if [[ -n "${KATABRAIN_SECRET_POSTGRES_PASSWORD:-}" ]]; then
+      printf 'db-password %s url-password %s\n' \
+        "$(printf '%s' "$KATABRAIN_SECRET_POSTGRES_PASSWORD" | cksum | cut -d' ' -f1)" \
+        "$(sed -E 's#^postgresql://[^:]*:([^@]*)@.*#\1#' <<<"${KATABRAIN_SECRET_DATABASE_URL:-}" | tr -d '\n' | cksum | cut -d' ' -f1)"
+    fi
     if [[ -n "${KATABRAIN_SECRET_DATABASE_URL:-}" ]]; then
       printf 'database-url-shape %s\n' \
         "$(sed -E 's#^postgresql://gbrain:[0-9a-f]{48}@postgres:5432/gbrain\?sslmode=disable$#ok#' <<<"$KATABRAIN_SECRET_DATABASE_URL")"
@@ -77,7 +82,7 @@ case "${1:-}" in
   run)
     record_env "$@"
     case "$*" in
-      *"--entrypoint tar"*" -cf - ."*) tar -C "$STUB_DIR/vol/$(vol_of "$@")" -cf - . ; exit $? ;;
+      *"--entrypoint tar"*" -cf - ."*) tar -C "$STUB_DIR/vol/$(vol_of "$@")" -cf - . ; exit $? ;;  # GNU-only flags ignored
       *"--entrypoint tar"*" -xpf -"*) mkdir -p "$STUB_DIR/vol/$(vol_of "$@")"; tar -C "$STUB_DIR/vol/$(vol_of "$@")" -xpf - ; exit $? ;;
       *"init --mcp-only"*) echo '{"status":"success","mode":"thin-client","oauth_secret_in_config":false}' ;;
       *) echo '[]' ;;

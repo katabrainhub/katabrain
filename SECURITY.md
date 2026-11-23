@@ -37,7 +37,10 @@ projects; we will help route a report if you are unsure.
   go to files readable only by you, as SSH keys do; `kb setup` says so. `kb`
   hands secrets over on stdin or in the environment of the one process that
   needs them, never on a command line, and they reach containers as Compose
-  secrets (files inside the container, absent from `docker inspect`).
+  secrets (files inside the container, absent from `docker inspect`). Gbrain
+  itself also keeps a copy of the API keys and the database URL in its
+  config file on the brain's volume; like the Compose secrets, that is
+  readable by anyone with Docker access, and a backup holds it encrypted.
 - **Remote access is opt-in, and its dashboard is behind Cloudflare Access.**
   `kb tunnel setup` turns it on only after it has seen `/admin` redirect to
   Access from the internet's side; `kb doctor` and the half-hourly alerts

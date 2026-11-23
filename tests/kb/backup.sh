@@ -99,7 +99,7 @@ ok "a damaged file and a wrong passphrase are refused"
 
 # --- restore --test --------------------------------------------------------------------------
 
-: > "$STUB_DIR/argv.log"
+: > "$STUB_DIR/argv.log"; : > "$STUB_DIR/docker-env.log"
 out="$(kb restore --test "$file" 2>&1)" || die "restore --test failed: $out"
 grep -q 'this backup restores' <<<"$out" || die "restore --test did not conclude: $out"
 grep -q 'compose .*up --detach --wait --wait-timeout 600 gbrain' "$STUB_DIR/argv.log" || die "the throwaway brain was not started"
@@ -108,6 +108,13 @@ grep -q '^profiles=$' "$STUB_DIR/docker-env.log" || true
 [[ -f "$STUB_DIR/vol/kbbackup-restoretest_gbrain-data/brain-knowledge/page.md" ]] || die "the brain's volume was not restored"
 [[ "$(cat "$STUB_DIR/restored-db")" == "PGDMP stub dump" ]] || die "the dump did not reach pg_restore"
 grep -q 'KATABRAIN_SECRET_GITHUB_PAT' "$STUB_DIR/docker-env.log" || die "the throwaway brain got no token"
+# One database password for the whole test, matching the URL's: Postgres keeps
+# the one it was first started with.
+pw_lines="$(grep '^db-password ' "$STUB_DIR/docker-env.log" | sort -u || true)"
+[[ -n "$pw_lines" && "$(wc -l <<<"$pw_lines" | tr -d ' ')" == 1 ]] ||
+  die "the throwaway brain got more than one database password across its commands: $pw_lines"
+read -r _ pw _ url_pw <<<"$pw_lines"
+[[ "$pw" == "$url_pw" ]] || die "the throwaway database URL does not carry the throwaway password"
 assert_no_secret_in_argv "$(keychain backup-passphrase)"
 printf '11 3 true' > "$STUB_DIR/facts"
 out="$(kb restore --test "$file" 2>&1)" && die "a restore with a missing page passed"
