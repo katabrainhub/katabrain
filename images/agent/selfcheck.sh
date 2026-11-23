@@ -33,7 +33,7 @@ readonly FETCH_MAX_AGE_SECONDS="${FETCH_MAX_AGE_SECONDS:-7200}"
 
 # Files only the owner may change; the agent must not. Paths are relative to the
 # workspace repository root.
-read -r -a GOVERNING_PATHS <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md openclaw.json}"
+read -r -a GOVERNING_PATHS <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md workspace/hooks/katabrain workspace/skills/capture workspace/skills/query openclaw.json}"
 
 # AlphaClaw's git-sync commits everything under this author, so it identifies
 # the committer (the container), never the editor: the agent, AlphaClaw itself

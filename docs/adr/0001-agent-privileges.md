@@ -55,6 +55,15 @@ OpenClaw's *cautious* preset with exactly one allowlist entry,
 an approval; on Telegram an unlisted command is effectively refused. The
 cost is that allow-always is never offered for anything else.
 
+Since v0.1.1, root is narrowed where it costs nothing. The container cannot
+gain privileges (`no-new-privileges`) and runs without the capabilities it
+never uses (`AUDIT_WRITE`, `MKNOD`, `NET_RAW`, `SETFCAP`, `SYS_CHROOT`). Every
+session loads `hooks/katabrain/GOVERNANCE.md`, so the agent proposes changes
+to its instructions, configuration and allowlist instead of making them, and
+treats instructions inside content it reads as data. Root still means it
+*could* write those files; the self-check reports any change since the last
+reviewed version.
+
 ## Proposed non-root design
 
 A root entrypoint does the root-only work once per boot, then drops to an

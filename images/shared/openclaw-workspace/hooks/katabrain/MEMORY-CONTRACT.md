@@ -31,6 +31,11 @@ remote route and refuse.
   "saved", "stored", in any language) is an absolute trigger to query first.
 - When a question is ambiguous between you and the user's knowledge, query
   anyway. An unnecessary query is cheap; an invented answer is a failure.
+- **Brain before web.** For any factual question, query the brain before
+  searching the web or answering from your own knowledge, even when it looks
+  like general knowledge: the wording does not tell you whether the brain
+  holds something on it. Fall back to the web only when the brain returned
+  nothing useful, and say where the answer came from.
 
 Say "I don't know" **only after the brain was queried and returned nothing**.
 If the exec is denied, times out or errors, say the brain could not be checked;

@@ -97,8 +97,12 @@ fi
 
 mkdir -p "$client_dir/home"
 
+# The thin client needs nothing but its profile folder and the network: a
+# read-only filesystem, no capabilities, no way to gain privileges.
 exec "$docker_bin" run --rm -i \
   --user "$(id -u):$(id -g)" \
+  --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+  --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
   ${network[@]+"${network[@]}"} \
   --volume "$client_dir/home:/profile" \
   --env HOME=/profile \

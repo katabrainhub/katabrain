@@ -406,14 +406,35 @@ kb_restore_live() {
   kb_load_settings
   kb_require_secret_store
 
+  # Only the secrets kb knows, each in the shape kb expects: a backup is data
+  # from outside this machine, and these values land in the secret store.
   local line name value
   while IFS= read -r line; do
     name="${line%%=*}" value="${line#*=}"
+    if [[ "$name" == backup-passphrase ]] || ! secret_field "$name" 1 >/dev/null; then
+      warn "ignored an entry the backup should not hold: ${name:0:40}"
+      continue
+    fi
+    if ! secret_shape "$name" "$value"; then
+      warn "ignored the backup's $name: it is not in the shape kb expects (set it with ./kb secrets rotate $name)"
+      continue
+    fi
     if [[ " $KB_BACKUP_BOUND_SECRETS " == *" $name "* ]] || ! secret_has "$name"; then
       secret_set "$name" "$value"
     fi
   done < "$work/secrets.env"
   ok "secrets in $(kb_secret_store_name): the ones tied to the data restored, the rest kept"
+
+  # Every secret the services need, before anything is replaced: the agent's
+  # brain credential is registered again by kb up, the passphrase is not one.
+  local missing=""
+  while IFS= read -r name; do
+    kb_secret_in_use "$name" || continue
+    case "$(secret_field "$name" 2)" in register|backup) continue ;; esac
+    secret_has "$name" || missing+=" $name"
+  done < <(secret_names)
+  [[ -z "$missing" ]] ||
+    die "nothing was replaced: no usable$missing in the backup or $(kb_secret_store_name); set each with ./kb secrets rotate <name>, then restore again"
 
   step "Replacing the data of \"$KB_INSTANCE\""
   kb_compose down --remove-orphans >/dev/null 2>&1 || true

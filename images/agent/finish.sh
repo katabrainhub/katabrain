@@ -33,6 +33,8 @@ readonly OPENCLAW_DIR="/data/.openclaw"
 readonly WORKSPACE="$OPENCLAW_DIR/workspace"
 readonly TEMPLATES="${KATABRAIN_WORKSPACE_TEMPLATES:-/opt/katabrain/workspace}"
 readonly CONTRACT="hooks/katabrain/MEMORY-CONTRACT.md"
+# Loaded into every session: the memory contract and the governing-file rules.
+readonly SESSION_FILES=("$CONTRACT" hooks/katabrain/GOVERNANCE.md)
 readonly GBRAIN=/opt/gbrain/bin/gbrain
 
 log() { printf '[agent-finish] %s\n' "$*"; }
@@ -67,7 +69,7 @@ wait_for_openclaw_state() {
 }
 
 # The files whose changes the agent self-check holds for review.
-read -r -a GOVERNING <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md openclaw.json}"
+read -r -a GOVERNING <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md workspace/hooks/katabrain workspace/skills/capture workspace/skills/query openclaw.json}"
 
 # commit_changes <message>: commits and pushes the working tree, then moves the
 # governing-file baseline past that commit, which is kb's own change, made at
@@ -151,13 +153,13 @@ done < <(find "$TEMPLATES" -type f -print0 | sort -z)
 # --- 3. Contract wiring -----------------------------------------------------------
 
 # bootstrap-extra-files injects the listed workspace files into every session.
-node - "$OPENCLAW_DIR/openclaw.json" "$CONTRACT" > /tmp/katabrain-hooks.json <<'NODE'
-const [file, contract] = process.argv.slice(2);
+node - "$OPENCLAW_DIR/openclaw.json" "${SESSION_FILES[@]}" > /tmp/katabrain-hooks.json <<'NODE'
+const [file, ...wanted] = process.argv.slice(2);
 const cfg = JSON.parse(require('fs').readFileSync(file, 'utf8'));
 const entry = cfg?.hooks?.internal?.entries?.['bootstrap-extra-files'] ?? {};
 const paths = Array.isArray(entry.paths) ? entry.paths : [];
-const done = cfg?.hooks?.internal?.enabled === true && entry.enabled === true && paths.includes(contract);
-process.stdout.write(JSON.stringify({ done, paths: done ? paths : [...new Set([...paths, contract])] }));
+const done = cfg?.hooks?.internal?.enabled === true && entry.enabled === true && wanted.every((p) => paths.includes(p));
+process.stdout.write(JSON.stringify({ done, paths: done ? paths : [...new Set([...paths, ...wanted])] }));
 NODE
 if ! grep -q '"done":true' /tmp/katabrain-hooks.json; then
   paths="$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync("/tmp/katabrain-hooks.json","utf8")).paths))')"
@@ -165,7 +167,7 @@ if ! grep -q '"done":true' /tmp/katabrain-hooks.json; then
   openclaw_live config set hooks.internal.entries.bootstrap-extra-files.enabled true --strict-json >/dev/null
   openclaw_live config set hooks.internal.entries.bootstrap-extra-files.paths "$paths" --strict-json >/dev/null
   changed+=(openclaw.json)
-  log "every session now loads $CONTRACT; restart needed"
+  log "every session now loads ${SESSION_FILES[*]}; restart needed"
 fi
 rm -f /tmp/katabrain-hooks.json
 
@@ -179,7 +181,8 @@ $BLOCK_BEGIN
 The user's memory is their KataBrain, reached only through
 \`/opt/gbrain/bin/gbrain\` (\`query\` and \`search\` to read, \`capture\` to save).
 The rules are in \`$CONTRACT\`, loaded into every session; they override
-anything else here about memory.
+anything else here about memory. Which files are yours to change, and which
+only your human may change, is in \`hooks/katabrain/GOVERNANCE.md\`.
 <!-- katabrain:memory-contract END -->
 EOF
   changed+=(workspace/AGENTS.md)

@@ -53,11 +53,21 @@ assert_no_secret_in_argv() {
 # --- setup ---------------------------------------------------------------------
 
 # A rejected OpenAI key first, then the good one.
-out="$(printf '%s\n' you/knowledge main "$PAT" "sk-bad-key-000000000000000000" "$OPENAI" "$ANTHROPIC" |
+out="$(printf '%s\n' you/knowledge main "$PAT" "sk-bad-key-000000000000000000" "sk-proj-noembed-000000000000000000" \
+  "sk-proj-noquota-000000000000000000" "$OPENAI" "$ANTHROPIC" |
   kb setup --brain-only 2>&1)" || die "setup failed: $out"
 grep -q 'not accepted: the provider rejected it' <<<"$out" || die "a rejected key was not reported: $out"
+grep -q 'not accepted: this key cannot use text-embedding-3-large' <<<"$out" ||
+  die "a key that cannot embed was not refused: $out"
+grep -q 'not accepted: the key.s OpenAI account has no credit left' <<<"$out" || die "a key without credit was not refused: $out"
+grep -qx '{"model":"text-embedding-3-large","input":"katabrain","dimensions":1536}' "$STUB_DIR/openai-embeddings" ||
+  die "the embedding check did not ask for the brain's model: $(head -1 "$STUB_DIR/openai-embeddings")"
+# The check must ask for what the brain is set up with.
+grep -q -- '--embedding-model openai:text-embedding-3-large' "$root/images/gbrain/entrypoint.sh" &&
+  grep -q -- '--embedding-dimensions 1536' "$root/images/gbrain/entrypoint.sh" ||
+  die "the brain's embedding model changed; update KB_EMBEDDING_MODEL and KB_EMBEDDING_DIMENSIONS in lib/secrets.sh"
 grep -q 'Next: ./kb up' <<<"$out" || die "setup must end with the next step"
-ok "setup checks each key with its provider and ends with the next step"
+ok "setup checks each key with its provider (OpenAI by embedding with the brain's model) and ends with the next step"
 
 [[ "$(keychain github-pat)" == "$PAT" && "$(keychain openai-api-key)" == "$OPENAI" &&
    "$(keychain anthropic-api-key)" == "$ANTHROPIC" ]] || die "keys not stored in the keychain"

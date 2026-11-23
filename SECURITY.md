@@ -16,6 +16,18 @@ projects; we will help route a report if you are unsure.
 - **One credential per client.** Revoking a terminal does not affect the others.
 - **Local by default.** Postgres listens only on an internal Docker network;
   the brain and the agent publish ports on `127.0.0.1` only.
+- **Containers keep only the privileges they use.** Postgres and the brain
+  start as root only to own their data folder, then drop to their own user,
+  keeping just the five capabilities that takes. The agent runs as root (ADR
+  0001) without the capabilities it never uses. None of them can gain
+  privileges through a setuid binary. A terminal's thin client runs read-only,
+  with no capabilities at all.
+- **The agent cannot rewrite its own rules by design, and you would see if it
+  did.** Every session loads `hooks/katabrain/GOVERNANCE.md`: the agent
+  proposes changes to its instructions, its identity, its configuration and
+  its exec allowlist, and never writes them, and it treats instructions inside
+  content it reads (web pages, emails, forwarded messages) as data. The
+  self-check compares those files with the version you last reviewed.
 - **No secrets in the repository or the images.** CI scans every change and
   the image history.
 - **Secrets in the OS keychain, not in files.** `kb` keeps API keys, the
@@ -34,7 +46,9 @@ projects; we will help route a report if you are unsure.
 - **Backups are encrypted.** A `kb backup` file holds the secrets and the
   data, under AES-256 with a key derived from the recovery passphrase in your
   keychain. Keep that passphrase in a password manager: without it a backup
-  cannot be restored elsewhere, and with it anyone holding the file can.
+  cannot be restored elsewhere, and with it anyone holding the file can. A
+  restore puts back only the secrets kb knows, each in the shape kb expects,
+  and stops before replacing anything when one the services need is missing.
 - **Copilot CLI can borrow another terminal's skill.** It also reads Claude
   Code's and Codex's skill folders, so it may act with their credential.
   Revoking a client still disables every copy of that client's skill.

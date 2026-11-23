@@ -11,7 +11,9 @@ What your agent gets:
   `/opt/katabrain`. It holds an OAuth client credential of its own, never a
   database credential.
 - The **memory contract** and the **capture** and **query** skills, which tell
-  the agent that the brain is the user's memory and how to use it.
+  the agent that the brain is the user's memory and how to use it, and the
+  **governing-file rules**: the agent proposes changes to its own instructions
+  and allowlist, and never writes them itself.
 - One **exec allowlist** entry, `/opt/katabrain/bin/gbrain`, so it never has
   to ask to use the brain.
 
@@ -91,8 +93,9 @@ and out of files in Git: the client also reads it from the Compose secret file
 ```
 
 `katabrain-openclaw-setup` configures the thin client, copies the memory
-contract and the two skills into your workspace (it never overwrites a file
-you changed), loads the contract into every session, points `AGENTS.md` at it,
+contract, the governing-file rules and the two skills into your workspace (it
+never overwrites a file you changed), loads the contract and the rules into
+every session, points `AGENTS.md` at them,
 and allowlists the thin client. It runs `openclaw` with your shell's
 environment, so run it the way you run `openclaw` in that container. For
 AlphaClaw:
@@ -136,5 +139,5 @@ localhost); then set the two URLs to `https://…` and leave
 
 The credential stops working at once. Then drop the `COPY --from` line, the
 environment, the allowlist entry (`openclaw approvals allowlist remove`), the
-`hooks/katabrain/MEMORY-CONTRACT.md` entry of `bootstrap-extra-files`, and the
-KataBrain block in `AGENTS.md`.
+`hooks/katabrain/MEMORY-CONTRACT.md` and `hooks/katabrain/GOVERNANCE.md`
+entries of `bootstrap-extra-files`, and the KataBrain block in `AGENTS.md`.

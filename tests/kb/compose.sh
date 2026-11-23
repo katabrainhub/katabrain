@@ -58,6 +58,14 @@ ok "secrets arrive as files, under the names Gbrain reads, never as environment"
   die "every service and volume must carry io.katabrain.kb"
 ok "every container and volume is labeled as kb's"
 
+for service in postgres gbrain; do
+  [[ "$(q ".services.$service.cap_drop | join(\",\")")" == ALL &&
+     "$(q ".services.$service.cap_add | sort | join(\",\")")" == CHOWN,DAC_OVERRIDE,FOWNER,SETGID,SETUID &&
+     "$(q ".services.$service.security_opt | join(\",\")")" == *no-new-privileges:true* ]] ||
+    die "$service must keep only the capabilities its privilege drop takes, and forbid gaining more"
+done
+ok "Postgres and the brain keep only what their privilege drop needs, and cannot gain more"
+
 [[ "$(q '.services.gbrain.environment.GBRAIN_PUBLIC_URL')" == http://localhost:3999 &&
    "$(q '.services.gbrain.environment.PORT')" == 3999 ]] ||
   die "the brain must listen on the port its public URL names, inside and out"
@@ -83,6 +91,9 @@ fi
    "$(q '.services.client.scale')" == 0 && "$(q '.services.client.ports // [] | length')" == 0 &&
    "$(q '.services.client.secrets // [] | length')" == 0 ]] ||
   die "the agent must build from the client layer's service, which never runs and holds nothing"
+[[ "$(q '.services.agent.security_opt | join(",")')" == *no-new-privileges:true* &&
+   "$(q '.services.agent.cap_drop | sort | join(",")')" == AUDIT_WRITE,MKNOD,NET_RAW,SETFCAP,SYS_CHROOT ]] ||
+  die "the agent must not gain privileges, and must drop the capabilities it never uses"
 ok "the agent: loopback only, off the database network, its four secrets as files, the brain through its relay"
 
 [[ -z "$(q '.services.tunnel // empty')" ]] || die "the tunnel must run only when its profile is on"

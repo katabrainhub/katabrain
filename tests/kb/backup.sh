@@ -132,6 +132,36 @@ out="$(kb restore --yes "$file" 2>&1)" || die "restore failed: $out"
 grep -q 'Next: ./kb up' <<<"$out" || die "restore must point at kb up"
 ok "restore replaces the volumes, takes a safety backup first, restores missing secrets and keeps newer ones"
 
+# --- a crafted backup ---------------------------------------------------------------------------
+
+# A backup from somewhere else, opened with its passphrase: entries kb did not
+# write must not reach the secret store, whatever their names.
+rm -rf "$work/craft" && decrypt "$file" "$work/craft"
+{
+  printf '%s\n' 'evil" -A -s "com.katabrain.kbbackup=abc123' '../../escape=abc123'
+  grep -v '^anthropic-api-key=' "$work/craft/secrets.env"
+  printf 'anthropic-api-key=not-an-anthropic-key\n'
+} > "$work/craft/secrets.env.new" && mv "$work/craft/secrets.env.new" "$work/craft/secrets.env"
+( cd "$work/craft" && find . -type f ! -name SHA256SUMS | sort | sed 's#^\./##' | while IFS= read -r f; do
+    if command -v sha256sum >/dev/null; then sha256sum "$f"; else shasum -a 256 "$f"; fi
+  done > SHA256SUMS )
+tar -C "$work/craft" -czf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass fd:3 \
+  -out "$work/crafted.kbbackup" 3< <(keychain backup-passphrase)
+rm -f "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key"
+printf 'still here\n' > "$STUB_DIR/vol/kbbackup_gbrain-data/marker"
+out="$(kb restore --yes "$work/crafted.kbbackup" 2>&1)" && die "a restore without a usable Anthropic key went ahead: $out"
+grep -q 'nothing was replaced: no usable anthropic-api-key' <<<"$out" || die "the missing key was not named: $out"
+[[ -f "$STUB_DIR/vol/kbbackup_gbrain-data/marker" ]] || die "the data was replaced before the missing key was found"
+[[ "$(grep -c 'ignored an entry the backup should not hold' <<<"$out")" == 2 ]] ||
+  die "the foreign entries were not reported: $out"
+grep -q "ignored the backup's anthropic-api-key" <<<"$out" || die "the malformed key was not reported: $out"
+[[ ! -e "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key" ]] || die "a malformed key reached the store"
+if [[ -n "$(find "$work" \( -name '*escape*' -o -name '*"*' \) -print -quit)" ]]; then
+  die "a crafted name reached the secret store"
+fi
+printf '%s' "$ANTHROPIC" > "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key"
+ok "a crafted backup's foreign or malformed secrets are ignored, and a restore missing a key stops before replacing anything"
+
 # --- retention ----------------------------------------------------------------------------------
 
 rm -f "$work/config/backups"/*.kbbackup
