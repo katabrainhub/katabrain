@@ -22,7 +22,8 @@ kb_cmd_agent() {
     pair) kb_agent_pair "$@" ;;
     finish) kb_brain_prepare; kb_require_secret_store; kb_agent_require_running; kb_agent_finish ;;
     password) kb_agent_password "$@" ;;
-    *) die "usage: ./kb agent pair | finish | password" ;;
+    token) kb_agent_token "$@" ;;
+    *) die "usage: ./kb agent pair | finish | password | token" ;;
   esac
 }
 
@@ -222,6 +223,26 @@ kb_agent_pair() {
 
 # The dashboard's login. Printed only on request: it is the one secret you
 # type yourself.
+# ./kb openclaw <args>: the OpenClaw CLI in the agent, against its state on
+# /data and with the gateway's token (katabrain-openclaw).
+kb_cmd_openclaw() {
+  (( $# )) || die "usage: ./kb openclaw <command> (e.g. ./kb openclaw status, ./kb openclaw plugins list)"
+  kb_brain_prepare
+  kb_agent_require_running
+  kb_exec_in agent -- katabrain-openclaw "$@"
+}
+
+# ./kb agent token: the gateway's token, for its dashboard's secret field
+# (./kb agent token | pbcopy).
+kb_agent_token() {
+  [[ $# -eq 0 ]] || die "usage: ./kb agent token"
+  kb_load_settings
+  kb_require_secret_store
+  kb_agent_enabled || die "this brain has no agent"
+  secret_get gateway-token || die "the gateway-token secret is missing"
+  printf '\n'
+}
+
 kb_agent_password() {
   [[ $# -eq 0 ]] || die "usage: ./kb agent password"
   kb_load_settings

@@ -84,7 +84,7 @@ out="$(kb doctor 2>&1)" && die "doctor passed with a drifted image"
 line 'the brain runs katabrain-local/gbrain:0.59.0.0' | grep -q '^  FAIL' || die "image drift is not a failure"
 line "plugin @openclaw/groq-provider is 2026.11.1, not the gateway's $OPENCLAW_VERSION" | grep -q '^  WARN' ||
   die "plugin drift is not a warning"
-grep -q "katabrain-openclaw plugins install @openclaw/groq-provider@$OPENCLAW_VERSION --pin --force --no-enable" <<<"$out" ||
+grep -q "kb openclaw plugins install @openclaw/groq-provider@$OPENCLAW_VERSION --pin --force --no-enable" <<<"$out" ||
   die "plugin drift did not say how to pin it back: $out"
 line 'self-check: 2 commit\(s\) not pushed' | grep -q '^  WARN' || die "the self-check finding was not relayed"
 if grep -q 'condition(s) above need attention' <<<"$out"; then die "the self-check's summary line was relayed as a finding"; fi

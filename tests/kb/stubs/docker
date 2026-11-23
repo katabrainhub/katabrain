@@ -161,5 +161,7 @@ case "${1:-}" in
       *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
     esac
     ;;
+  # $STUB_DIR/logs.<container> is what `docker logs` prints.
+  logs) [[ -f "$STUB_DIR/logs.${*: -1}" ]] && cat "$STUB_DIR/logs.${*: -1}"; exit 0 ;;
   *) exit 0 ;;
 esac

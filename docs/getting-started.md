@@ -120,6 +120,8 @@ copy of the skill, so its captures carry that terminal's credential.
 | `./kb secrets` | which secrets are stored (never their values) |
 | `./kb secrets rotate openai-api-key` | replace a key, then `./kb up` |
 | `./kb down` / `./kb up` | stop and start; your data stays |
+| `./kb gbrain <command>` | Gbrain's own CLI inside the brain, e.g. `./kb gbrain sources list` |
+| `./kb openclaw <command>` | OpenClaw's CLI inside the agent, e.g. `./kb openclaw status` |
 | `./kb compose logs -f gbrain` | the brain's log |
 
 The brain listens on `http://localhost:3131` (or the next free port), on this

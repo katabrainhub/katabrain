@@ -242,7 +242,7 @@ kb_doctor_drift() {
     [[ "$version" != "$OPENCLAW_VERSION" ]] || continue
     drifted=1
     doc_warn "plugin $plugin is $version, not the gateway's $OPENCLAW_VERSION" \
-      "./kb compose exec agent katabrain-openclaw plugins install $plugin@$OPENCLAW_VERSION --pin --force --no-enable && ./kb compose restart agent"
+      "./kb openclaw plugins install $plugin@$OPENCLAW_VERSION --pin --force --no-enable && ./kb compose restart agent"
   done < <(grep '^plugin ' <<<"$report")
   if (( ! drifted )); then doc_ok "every official OpenClaw plugin at $OPENCLAW_VERSION"; fi
 }

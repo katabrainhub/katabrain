@@ -98,6 +98,15 @@ kb_cmd_down() {
   next "./kb up  starts it again"
 }
 
+# ./kb gbrain <args>: Gbrain's own CLI inside the brain, as the user every
+# Gbrain process runs as, with the brain's credentials loaded by its wrapper.
+kb_cmd_gbrain() {
+  (( $# )) || die "usage: ./kb gbrain <command> (e.g. ./kb gbrain sources list, ./kb gbrain doctor)"
+  kb_brain_prepare
+  kb_brain_running || die "the brain is not running; run: ./kb up"
+  kb_exec_in gbrain -u bun -- gbrain "$@"
+}
+
 kb_cmd_status() {
   [[ $# -eq 0 ]] || die "usage: ./kb status"
   kb_brain_prepare

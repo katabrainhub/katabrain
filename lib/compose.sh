@@ -135,6 +135,17 @@ kb_brain() {
   kb_compose exec -T -u bun gbrain gbrain "$@"
 }
 
+# kb_exec_in <service> <docker compose exec options...> -- <command...>: runs
+# a command in a running service, with a terminal when kb has one.
+kb_exec_in() {
+  local service="$1" opts=()
+  shift
+  if [[ ! -t 0 || ! -t 1 ]]; then opts+=(-T); fi
+  while (( $# )) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
+  shift
+  kb_compose exec ${opts[@]+"${opts[@]}"} "$service" "$@"
+}
+
 # kb_wait_healthy <container> <seconds>: until Docker reports it healthy.
 kb_wait_healthy() {
   local deadline=$(( SECONDS + $2 )) health

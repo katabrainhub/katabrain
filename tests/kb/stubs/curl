@@ -14,6 +14,8 @@
 #   sendMessage the chat and text land in $STUB_DIR/telegram-sent.
 #   expiry      with STUB_TOKEN_EXPIRY=YYYY-MM-DD, GitHub's response headers
 #               (-D -) name it as the token's expiration.
+#   Anthropic   messages answer 400 "credit balance is too low" for a key
+#               containing "nocredit".
 #   OpenAI      embeddings answer 403 (model not allowed) for a key containing
 #               "noembed", 429 insufficient_quota for "noquota"; the request
 #               body is recorded in $STUB_DIR/openai-embeddings.
@@ -106,6 +108,12 @@ fi
 code=200 body='{}'
 if [[ "$headers" == *bad* || "$url" == *bad* ]]; then
   code=401
+elif [[ "$url" == https://api.anthropic.com/v1/messages ]]; then
+  if [[ "$headers" == *nocredit* ]]; then
+    code=400 body='{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'
+  else
+    body='{"type":"message","content":[{"type":"text","text":"ok"}]}'
+  fi
 elif [[ "$url" == https://api.openai.com/v1/embeddings ]]; then
   printf '%s\n' "$data" >> "$STUB_DIR/openai-embeddings"
   if [[ "$headers" == *noembed* ]]; then

@@ -302,10 +302,35 @@ check_openai_key() {
   esac
 }
 
+# A key can list models and still be refused: an organization with no credit
+# left gets a billing error on every request, and the agent and the dream
+# cycle stop. So the check also sends a one-token request to the smallest
+# model (a fraction of a cent).
+readonly KB_ANTHROPIC_PROBE_MODEL=claude-haiku-5-5
 check_anthropic_key() {
   http_get https://api.anthropic.com/v1/models \
     < <(printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$1")
-  classify_status "$KB_LAST_STATUS"
+  classify_status "$KB_LAST_STATUS" || return
+  local request
+  request="$(mktemp)"
+  printf '{"model":"%s","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}' "$KB_ANTHROPIC_PROBE_MODEL" > "$request"
+  http_post https://api.anthropic.com/v1/messages "$request" \
+    < <(printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$1")
+  rm -f "$request"
+  case "$KB_LAST_STATUS" in
+    200) return 0 ;;
+    400)
+      if [[ "$KB_LAST_BODY" == *"credit balance"* ]]; then
+        KB_CHECK_PROBLEM="the key's Anthropic organization has no credit left (Console → Plans & Billing)"
+        return 1
+      fi
+      KB_CHECK_PROBLEM="Anthropic refused a one-token test request (400)"
+      return 2
+      ;;
+    401|403) KB_CHECK_PROBLEM="the provider rejected it"; return 1 ;;
+    429) KB_CHECK_PROBLEM="Anthropic is rate-limiting this key right now"; return 2 ;;
+    *) classify_status "$KB_LAST_STATUS" ;;
+  esac
 }
 
 github_headers() {
