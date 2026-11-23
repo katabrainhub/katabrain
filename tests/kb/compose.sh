@@ -79,8 +79,10 @@ config="$(COMPOSE_PROFILES=agent KATABRAIN_AGENT_PORT=3998 render)"
 if q '.services.agent.environment | to_entries[] | .value' | grep -q placeholder-; then
   die "a secret leaked into the agent's environment"
 fi
-[[ "$(q '.services.agent.build.additional_contexts.client')" == service:client && -z "$(q '.services.client // empty')" ]] ||
-  die "the agent must build from the client layer's service, which never runs"
+[[ "$(q '.services.agent.build.additional_contexts.client')" == service:client &&
+   "$(q '.services.client.scale')" == 0 && "$(q '.services.client.ports // [] | length')" == 0 &&
+   "$(q '.services.client.secrets // [] | length')" == 0 ]] ||
+  die "the agent must build from the client layer's service, which never runs and holds nothing"
 ok "the agent: loopback only, off the database network, its four secrets as files, the brain through its relay"
 
 [[ -z "$(q '.services.tunnel // empty')" ]] || die "the tunnel must run only when its profile is on"

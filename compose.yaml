@@ -190,9 +190,10 @@ services:
 
   # The client layer (images/client): Gbrain's thin client at the pinned
   # commit, tested by its build. Built for the agent image, which takes its
-  # thin client from it; never run.
+  # thin client from it; never run (scale 0). Not behind a profile: older
+  # Compose releases refuse a build context naming an inactive service.
   client:
-    profiles: [build]
+    scale: 0
     image: katabrain-local/client:${GBRAIN_VERSION:?run through ./kb}
     build:
       context: images/client
