@@ -32,6 +32,8 @@ set -Eeuo pipefail
 readonly OPENCLAW_DIR="/data/.openclaw"
 readonly WORKSPACE="$OPENCLAW_DIR/workspace"
 readonly TEMPLATES="${KATABRAIN_WORKSPACE_TEMPLATES:-/opt/katabrain/workspace}"
+# Every version kb has shipped of those files (scripts/workspace-history.sh).
+readonly HISTORY="${KATABRAIN_WORKSPACE_HISTORY:-/usr/local/lib/katabrain/workspace.history}"
 readonly CONTRACT="hooks/katabrain/MEMORY-CONTRACT.md"
 # Loaded into every session: the memory contract and the governing-file rules.
 readonly SESSION_FILES=("$CONTRACT" hooks/katabrain/GOVERNANCE.md)
@@ -146,7 +148,15 @@ while IFS= read -r -d '' src; do
     changed+=("workspace/$rel")
     log "installed workspace/$rel"
   elif ! cmp -s "$src" "$dst"; then
-    log "kept your edited workspace/$rel (this release's copy: $src)"
+    # A copy kb shipped and nobody edited follows the release; an edited one
+    # is kept.
+    if grep -qx "$(sha256sum "$dst" | cut -d' ' -f1)  $rel" "$HISTORY" 2>/dev/null; then
+      install -m 0644 "$src" "$dst"
+      changed+=("workspace/$rel")
+      log "updated workspace/$rel to this release's copy"
+    else
+      log "kept your edited workspace/$rel (this release's copy: $src)"
+    fi
   fi
 done < <(find "$TEMPLATES" -type f -print0 | sort -z)
 
@@ -205,17 +215,33 @@ if [[ -n "$provider_allow" ]]; then
 fi
 
 # The agent's own memory search (its notes and conversations, not the user's
-# memory, which is the brain) is keyword-only: with no provider set, OpenClaw
-# tries OpenAI embeddings, finds no key (the agent holds only the model's) and
-# reports the feature disabled. An embedding provider the owner sets
-# (docs/telegram-agent.md) is left alone.
-if ! node -e '
+# memory, which is the brain) and its voice notes follow the keys it holds.
+# With an OpenAI key among AlphaClaw's provider keys, OpenClaw embeds those
+# notes with OpenAI (its default) and voice notes are transcribed with
+# gpt-4o-mini-transcribe, a model a key restricted to embedding and
+# transcription can be allowed (docs/telegram-agent.md). Without one, memory
+# search is keyword-only: OpenClaw would otherwise try OpenAI, find no key and
+# report the feature disabled. Whatever the owner configured is left alone.
+openai_key=0
+grep -Eq '^OPENAI_API_KEY=.+' "${ALPHACLAW_ROOT_DIR:-/data}/.env" 2>/dev/null && openai_key=1
+read -r memory_set audio_set < <(node -e '
   const c = require(process.argv[1]);
-  process.exit(c.memory?.search?.provider || c.agents?.defaults?.memorySearch?.provider ? 0 : 1);' \
-    "$OPENCLAW_DIR/openclaw.json"; then
+  const memory = c.memory?.search?.provider || c.agents?.defaults?.memorySearch?.provider ? 1 : 0;
+  const media = c.tools?.media || {};
+  const audio = media.audio !== undefined ||
+    (Array.isArray(media.models) && media.models.some((m) => (m.capabilities || []).includes("audio"))) ? 1 : 0;
+  console.log(memory, audio);' "$OPENCLAW_DIR/openclaw.json")
+if (( ! memory_set && ! openai_key )); then
   openclaw_live config set memory.search.provider '"none"' --strict-json >/dev/null
   changed+=(openclaw.json)
-  log "the agent's own memory search is keyword-only; restart needed"
+  log "the agent's own memory search is keyword-only (no OpenAI key); restart needed"
+fi
+if (( ! audio_set && openai_key )); then
+  openclaw_live config set tools.media.models \
+    '[{"provider":"openai","model":"gpt-4o-mini-transcribe","capabilities":["audio"]}]' --strict-json >/dev/null
+  openclaw_live config set tools.media.audio '{"enabled":true}' --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "voice notes are transcribed with OpenAI's gpt-4o-mini-transcribe"
 fi
 
 # A chat channel must not rewrite the agent's configuration on its own

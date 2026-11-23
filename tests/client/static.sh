@@ -28,6 +28,20 @@ if grep -qE -- '--env "?GBRAIN_REMOTE_CLIENT_SECRET=' "$dir/scripts/gbrain"; the
 fi
 ok "the launcher's container is read-only, without capabilities, and gets its secret by name only"
 
+# finish and katabrain-openclaw-setup update a workspace file only when it is a
+# copy kb shipped; the current versions must be on the list, or the next
+# release would keep them as if their owner had edited them.
+history="$root/images/shared/openclaw-workspace.history"
+sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+while IFS= read -r path; do
+  rel="${path#"$root/images/shared/openclaw-workspace/"}"
+  for bin in /opt/gbrain/bin/gbrain /opt/katabrain/bin/gbrain; do
+    grep -qx "$(sed "s#{{GBRAIN}}#$bin#g" "$path" | sha)  $rel" "$history" ||
+      die "$rel is not in images/shared/openclaw-workspace.history: run scripts/workspace-history.sh"
+  done
+done < <(find "$root/images/shared/openclaw-workspace" -type f | sort)
+ok "every shipped workspace file is on the history list that lets a release update it"
+
 head -4 "$dir/SKILL.md" | grep -qx 'name: katabrain-memory' || die "the skill must be named katabrain-memory"
 grep -Fq '"{{LAUNCHER}}"' "$dir/SKILL.md" ||
   die "SKILL.md must call {{LAUNCHER}}, which kb client add replaces with each copy's own launcher"

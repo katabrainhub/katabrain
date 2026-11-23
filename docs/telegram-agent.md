@@ -113,30 +113,53 @@ while you are logged out.
   "allow always" for a command; [ADR 0001](adr/0001-agent-privileges.md)
   explains why, and the plan to change it.
 
-## The agent's own memory
+## The agent's own memory, and voice notes
 
 Your knowledge lives in the brain, and the agent reaches it with `query` and
-`capture`. Separately, OpenClaw keeps the agent's own notes and past
-conversations, and searches them by **keyword only** in a KataBrain agent:
-the agent holds no embedding key, so nothing of it is sent anywhere, and
-AlphaClaw's dashboard reports no embeddings provider.
+`capture`. Separately, OpenClaw keeps the agent's working memory: its notes,
+the state of tasks still in progress, and past conversations. The memory
+contract tells it to keep a task's working state there and to capture the
+outcome to the brain when the task ends.
 
-To give it semantic recall instead, choose a provider. Then restart the agent
-and rebuild its index once:
+Both that memory and voice notes depend on one optional key:
+
+- **Without an OpenAI key** (what `kb setup` gives you), the agent searches its
+  own memory by keyword only and cannot transcribe voice notes. Nothing of it
+  leaves this machine beyond the model's own conversation.
+- **With an OpenAI key**, it searches its memory by meaning (`reunião` finds
+  "meeting"), and voice notes are transcribed with `gpt-4o-mini-transcribe`.
+  Its notes, conversations and recordings then go to OpenAI, the provider your
+  brain already embeds its pages with.
+
+The agent runs commands and reads web pages and forwarded messages, so give it
+a key that can do little else. In OpenAI's dashboard:
+
+1. **Settings → Projects → Create**, e.g. `katabrain-agent`.
+2. In that project's **Limits**, allow only `text-embedding-3-small` and
+   `gpt-4o-mini-transcribe`, and set a monthly budget (a few dollars).
+3. **API keys → Create** in that project, with **Restricted** permissions
+   allowing model capabilities only.
+
+Paste it in the agent's dashboard (`./kb open agent`) under the AI provider
+keys as `OPENAI_API_KEY`. Then run `./kb up` (it configures both and restarts
+the agent) and build the memory index once:
 
 ```sh
-# Private: a ~0.3 GB model downloaded into the agent's volume, run on this machine's CPU.
-./kb compose exec agent katabrain-openclaw config set memory.search.provider '"local"' --strict-json
-# Or OpenAI: the agent then needs an OpenAI key (in its dashboard's Envars) and
-# sends its notes and conversations to OpenAI for embedding.
-./kb compose exec agent katabrain-openclaw config set memory.search.provider '"openai"' --strict-json
-./kb compose exec agent katabrain-openclaw config set memory.search.model '"text-embedding-3-large"' --strict-json
+./kb compose exec agent katabrain-openclaw memory index --force --agent main
+```
 
+To keep memory search private instead, use a local model (about 0.3 GB,
+downloaded into the agent's volume and run on this machine's CPU; it does not
+transcribe):
+
+```sh
+./kb compose exec agent katabrain-openclaw config set memory.search.provider '"local"' --strict-json
 ./kb compose restart agent
 ./kb compose exec agent katabrain-openclaw memory index --force --agent main
 ```
 
-`openclaw.json` is a governing file: the self-check reports the change until
+kb never changes a memory or transcription setting you made yourself.
+`openclaw.json` is a governing file: the self-check reports your change until
 you review it.
 
 ## Upstream issues kb works around
