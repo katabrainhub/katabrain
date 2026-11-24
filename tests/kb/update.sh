@@ -108,11 +108,13 @@ out="$(kb update --yes 2>&1)" && die "a release that does not start was reported
 [[ "$(at)" == v0.2.0 ]] || die "the checkout was left at $(at): $out"
 grep -q 'this release cannot start' <<<"$out" && grep -q 'rolled back to v0.2.0' <<<"$out" || die "the rollback was not reported: $out"
 [[ "$(cat "$STUB_DIR/restored-db" 2>/dev/null)" == "PGDMP stub dump" ]] || die "the pre-update backup was not restored"
+grep -q 'exec -T -u bun gbrain gbrain-restamp$' "$STUB_DIR/argv.log" && [[ ! -f "$work/config/restamp.pending" ]] ||
+  die "the rollback's kb up did not re-stamp the restored checkout: $out"
 (( $(backups) == before + 2 )) || die "expected the pre-update and the pre-restore backups, have $(( $(backups) - before ))"
 grep -q '^[0-9]* v0.3.0$' "$work/config/update.failed" || die "the failure was not recorded"
 out="$(kb notify summary --print 2>&1)" || true
 grep -q 'The update to v0.3.0 failed and was rolled back' <<<"$out" || die "the summary does not raise the failure: $out"
-ok "a release that does not start is rolled back to the previous one with the pre-update backup, and raised"
+ok "a release that does not start is rolled back to the previous one with the pre-update backup, re-stamped, and raised"
 
 # --- pins and history --------------------------------------------------------------------------
 

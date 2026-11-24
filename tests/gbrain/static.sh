@@ -16,7 +16,7 @@ die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
 # --- Syntax -------------------------------------------------------------------
 
-for f in entrypoint.sh supervisor.sh selfcheck.sh gbrain-wrapper.sh activate-persistence.sh ../shared/secrets.sh; do
+for f in entrypoint.sh supervisor.sh selfcheck.sh gbrain-wrapper.sh activate-persistence.sh restamp.sh ../shared/secrets.sh; do
   bash -n "$dir/$f" || die "$f does not parse"
 done
 ok "scripts parse"
@@ -102,6 +102,26 @@ echo drift > "$work/data/team/untracked.md"
 grep -q 'DEGRADED: source team: working tree is dirty' <<<"$(selfcheck)" || \
   die "a dirty second source was not reported"
 ok "selfcheck reports a dirty second source"
+
+# Managed persistence stamps a checkout with its directory's identity; a
+# restore re-creates the directory. GNU stat only, as in the image.
+if stat -c '%d %i' "$work" >/dev/null 2>&1; then
+  restamp_check() { KATABRAIN_LIB_DIR="$root/images/shared" GBRAIN_SOURCES_FILE="$work/sources.json" bash "$dir/restamp.sh" --check 2>&1; }
+  out="$(restamp_check)" || die "a checkout without a stamp was reported: $out"
+  read -r device inode < <(stat -c '%d %i' "$work/data/personal")
+  printf '{"version":1,"device":"%s","inode":"%s"}' "$device" "$inode" > "$work/data/personal/.gbrain-owner.json"
+  out="$(restamp_check)" || die "a checkout matching its stamp was reported: $out"
+  if grep -q 're-created' <<<"$(selfcheck)"; then die "selfcheck reported a checkout that matches its stamp"; fi
+  mv "$work/data/personal" "$work/data/personal.old" && cp -a "$work/data/personal.old" "$work/data/personal"
+  rc=0; out="$(restamp_check)" || rc=$?
+  (( rc == 3 )) && grep -q 're-created checkout: source personal' <<<"$out" ||
+    die "a re-created checkout was not reported (exit $rc): $out"
+  grep -q 'DEGRADED: source personal: its checkout was re-created' <<<"$(selfcheck)" ||
+    die "selfcheck did not report the re-created checkout"
+  rm -rf "$work/data/personal" && mv "$work/data/personal.old" "$work/data/personal"
+  rm -f "$work/data/personal/.gbrain-owner.json"
+  ok "a re-created checkout is told apart from one that matches its stamp"
+fi
 
 rm -rf "$work/data/team"
 out="$(selfcheck)"

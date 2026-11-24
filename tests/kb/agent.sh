@@ -122,6 +122,34 @@ if grep -q 'register-client' "$STUB_DIR/argv.log"; then die "a second kb up regi
 grep -q 'the agent is onboarded' <<<"$out" || die "a second kb up onboarded again: $out"
 ok "a second kb up neither re-registers nor re-onboards"
 
+# Compose does not see a secret's value; the digests in the services' labels do.
+rev() { grep "^KATABRAIN_REV_$1=" "$STUB_DIR/docker-env.log" | tail -n 1 | cut -d= -f2; }
+before_anthropic="$(rev ANTHROPIC_API_KEY)" before_gateway="$(rev GATEWAY_TOKEN)"
+[[ "$before_anthropic" =~ ^[0-9a-f]{12}$ ]] || die "kb up passed Compose no digest of the Anthropic key"
+if grep -qF "$(keychain anthropic-api-key)" "$STUB_DIR/docker-env.log"; then die "a secret value reached the logged environment"; fi
+printf 'sk-ant-api03-TESTONLY-ROTATED000000000000' > "$STUB_DIR/keychain/com.katabrain.kbagent__anthropic-api-key"
+: > "$STUB_DIR/docker-env.log"
+out="$(kb up 2>&1)" || die "kb up after a rotation failed: $out"
+[[ "$(rev ANTHROPIC_API_KEY)" != "$before_anthropic" ]] || die "a rotated key left the brain's label unchanged"
+[[ "$(rev GATEWAY_TOKEN)" == "$before_gateway" ]] || die "an unrotated secret's digest changed"
+ok "a rotated secret changes the digest in its services' labels, so kb up recreates them"
+
+# --- review -------------------------------------------------------------------------------
+
+out="$(kb agent review 2>&1)" || die "review with nothing to review failed: $out"
+grep -q 'nothing awaits your review' <<<"$out" && [[ ! -f "$STUB_DIR/accepted" ]] ||
+  die "an empty review accepted something or said nothing: $out"
+printf '1 commit(s) since abc1234 change governing files:\n\ncommit def5678 2026-11-23  AlphaClaw Agent\n    Auto-commit hourly sync\n' > "$STUB_DIR/review"
+out="$(printf 'n\n' | kb agent review 2>&1)" || die "declining a review failed: $out"
+grep -q 'Auto-commit hourly sync' <<<"$out" || die "the changes were not shown: $out"
+if grep -q '^head ' <<<"$out"; then die "the head line was shown as a change: $out"; fi
+[[ ! -f "$STUB_DIR/accepted" ]] || die "a review was accepted without a yes"
+out="$(printf 'y\n' | kb agent review 2>&1)" || die "accepting a review failed: $out"
+[[ "$(cat "$STUB_DIR/accepted")" == def5678 ]] || die "the reviewed head was not recorded: $out"
+grep -q 'reviewed up to def5678' <<<"$out" || die "the acceptance was not reported: $out"
+rm -f "$STUB_DIR/review" "$STUB_DIR/accepted"
+ok "agent review shows the governed changes and records the reviewed head only on a yes"
+
 # --- pair ---------------------------------------------------------------------------------
 
 printf 'ABC123\t4242\tTest User @tester\n' > "$STUB_DIR/pairing"

@@ -361,6 +361,13 @@ kb_restore_test() {
   if [[ "$pages" == "$want_pages" ]]; then ok "$pages pages, as backed up"; else warn "$pages pages, but the backup recorded $want_pages"; failed=1; fi
   if [[ "$clients" == "$want_clients" ]]; then ok "$clients clients, as backed up"; else warn "$clients clients, but the backup recorded $want_clients"; failed=1; fi
   if [[ "$managed" == true ]]; then ok "managed persistence state restored"; else warn "managed persistence is not active in the restored brain"; failed=1; fi
+  # What kb up does after a live restore; without it every maintenance cycle
+  # of the restored brain fails.
+  if tc exec -T -u bun gbrain gbrain-restamp >/dev/null 2>&1; then
+    ok "the restored checkout re-stamps, so maintenance runs"
+  else
+    warn "the restored checkout could not be re-stamped"; failed=1
+  fi
   if [[ -f "$work/agent-data.tar" ]]; then
     if tar -tf "$work/agent-data.tar" 2>/dev/null | grep -q '^\./\.openclaw/openclaw\.json$'; then
       ok "the agent's volume is complete (its configuration is in it)"
@@ -470,6 +477,8 @@ kb_restore_live() {
     die "the database dump did not restore; the data of \"$KB_INSTANCE\" is now incomplete: restore another backup"
   ok "database restored"
   kb_restore_volume "${KB_INSTANCE}_gbrain-data" "$KB_INSTANCE" gbrain-data "$work/gbrain-data.tar"
+  # The restored checkout has a new directory identity: kb up re-stamps it.
+  printf '%s\n' "$file" > "$KB_CONFIG_DIR/restamp.pending"
   if [[ -f "$work/agent-data.tar" ]]; then
     kb_restore_volume "${KB_INSTANCE}_agent-data" "$KB_INSTANCE" agent-data "$work/agent-data.tar"
   fi

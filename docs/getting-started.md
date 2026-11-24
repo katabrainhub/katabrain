@@ -11,6 +11,9 @@ your own brain.
    Docker Engine with the Compose plugin
    ([install](https://docs.docker.com/engine/install/)), and your user in the
    `docker` group (`sudo usermod -aG docker $USER`, then log in again).
+   Docker needs about 3 GB of memory for the brain alone and 7 GB with the
+   Telegram agent; Docker Desktop's default, half of the machine's memory, is
+   enough on a 16 GB Mac (Settings → Resources).
 2. **A private GitHub repository for your knowledge.** Your brain keeps every
    page as Markdown in it, so it is also your backup and your way out. Create
    it on GitHub with **Add a README** ticked: an empty repository has no
@@ -33,7 +36,7 @@ your own brain.
 ## 1. Set up
 
 ```sh
-git clone --branch v0.1.3 https://github.com/katabrainhub/katabrain.git
+git clone --branch v0.1.4 https://github.com/katabrainhub/katabrain.git
 cd katabrain
 ./kb setup --brain-only
 ```

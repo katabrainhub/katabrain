@@ -57,6 +57,15 @@ grep -q "The agent's model provider refused for billing" <<<"$out" || die "a bil
 rm -f "$STUB_DIR/logs.kbnotify-agent-1"
 ok "the agent's model provider refusing for billing is an alert"
 
+printf '73.03%%\n' > "$STUB_DIR/mem.kbnotify-agent-1"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+if grep -q 'of its memory limit' <<<"$out"; then die "an agent within its memory raised an alert: $out"; fi
+printf '91.40%%\n' > "$STUB_DIR/mem.kbnotify-agent-1"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+grep -q 'The agent uses 91% of its memory limit' <<<"$out" || die "an agent near its memory limit raised no alert: $out"
+rm -f "$STUB_DIR/mem.kbnotify-agent-1"
+ok "an agent near its memory limit is an alert"
+
 printf '[gbrain-selfcheck] DEGRADED: source default: 2 commit(s) on main have not reached origin/main\n' > "$STUB_DIR/brain-selfcheck"
 printf '%s\n' pages=12 embedded=97 score=55 maintenance=warn maintenance_at=2026-01-30T05:00:00.000Z \
   "maintenance_message=Brain-wide maintenance has not completed a pass in 26 hours." wedged=false persistence=true parked=1 \

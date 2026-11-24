@@ -58,6 +58,7 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb gbrain <args>            Gbrain's CLI in the brain (e.g. ./kb gbrain sources list)
   ./kb openclaw <args>          OpenClaw's CLI in the agent, with its gateway token
   ./kb agent token              the gateway's token, for its dashboard (| pbcopy)
+  ./kb agent review             accept changes to the agent's instructions and configuration
   ./kb compose <args>           docker compose with this brain's settings
 
 Instance: $KB_INSTANCE (set KATABRAIN_INSTANCE to run a second brain beside it)

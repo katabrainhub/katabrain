@@ -51,8 +51,9 @@ the backups either, since it opens them.
 
 This restores the file into a throwaway brain beside yours, with its own
 database and port, no autopilot and a GitHub token that cannot push, then
-checks that it starts and holds the same number of pages and clients, and that
-managed persistence survived. Then it removes the throwaway brain. Your brain
+checks that it starts and holds the same number of pages and clients, that
+managed persistence survived, and that the restored knowledge checkout can be
+re-stamped (below). Then it removes the throwaway brain. Your brain
 is not touched. Run it after the first backup, and now and then.
 
 ## Restore
@@ -65,6 +66,13 @@ is not touched. Run it after the first backup, and now and then.
 This replaces everything the instance holds now with the backup's content. It
 asks first, and it takes a backup of the current state before replacing
 anything, so a restore can itself be undone.
+
+Gbrain stamps the knowledge checkout with its directory's identity and refuses
+one that changed, which every restored checkout has: each maintenance cycle
+would fail with `recovery_required`. The `./kb up` after a restore re-stamps it
+(Gbrain's relocated-root self-transfer, for the same brain and path); so does
+an update's rollback. `./kb doctor` reports a checkout re-created any other
+way, and `./kb doctor --fix` re-stamps it.
 
 Secrets: the ones tied to the restored data (the agent's brain credential) are
 put back; the others keep their current value when there is one (a key you

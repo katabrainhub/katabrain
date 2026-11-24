@@ -108,6 +108,7 @@ grep -q '^profiles=$' "$STUB_DIR/docker-env.log" || true
 [[ -f "$STUB_DIR/vol/kbbackup-restoretest_gbrain-data/brain-knowledge/page.md" ]] || die "the brain's volume was not restored"
 [[ "$(cat "$STUB_DIR/restored-db")" == "PGDMP stub dump" ]] || die "the dump did not reach pg_restore"
 grep -q 'KATABRAIN_SECRET_GITHUB_PAT' "$STUB_DIR/docker-env.log" || die "the throwaway brain got no token"
+grep -q 'compose .*exec -T -u bun gbrain gbrain-restamp$' "$STUB_DIR/argv.log" || die "the restored checkout was not re-stamped"
 # One database password for the whole test, matching the URL's: Postgres keeps
 # the one it was first started with.
 pw_lines="$(grep '^db-password ' "$STUB_DIR/docker-env.log" | sort -u || true)"
@@ -120,7 +121,7 @@ printf '11 3 true' > "$STUB_DIR/facts"
 out="$(kb restore --test "$file" 2>&1)" && die "a restore with a missing page passed"
 grep -q '11 pages, but the backup recorded 12' <<<"$out" || die "the page mismatch was not reported: $out"
 rm -f "$STUB_DIR/facts"
-ok "restore --test restores into a throwaway brain, compares it with the backup, and removes it"
+ok "restore --test restores into a throwaway brain, re-stamps it, compares it with the backup, and removes it"
 
 # --- restore -----------------------------------------------------------------------------------
 
@@ -133,6 +134,7 @@ out="$(kb restore --yes "$file" 2>&1)" || die "restore failed: $out"
 [[ -f "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/page.md" && ! -e "$STUB_DIR/vol/kbbackup_gbrain-data/marker" ]] ||
   die "the brain's volume was not replaced"
 [[ "$(keychain anthropic-api-key)" == "$ANTHROPIC" ]] || die "a missing secret was not restored"
+[[ "$(cat "$work/config/restamp.pending" 2>/dev/null)" == "$file" ]] || die "the restore left kb up no re-stamp to do"
 [[ "$(keychain openai-api-key)" == "sk-proj-TESTONLY-ROTATED00000000000000" ]] || die "a newer secret was overwritten"
 (( $(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ') == before + 1 )) ||
   die "no safety backup was taken before replacing the data"
