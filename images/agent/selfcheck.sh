@@ -157,7 +157,7 @@ fi
 
 # --- Durability -------------------------------------------------------------
 
-dirty="$(git -C "$OPENCLAW_DIR" status --porcelain 2>/dev/null)"
+dirty="$(git -C "$OPENCLAW_DIR" status --porcelain --untracked-files=all 2>/dev/null)"
 dirty_count=0
 [[ -n "$dirty" ]] && dirty_count="$(printf '%s\n' "$dirty" | wc -l | tr -d ' ')"
 
@@ -168,11 +168,31 @@ branch="$(git -C "$OPENCLAW_DIR" branch --show-current 2>/dev/null || echo unkno
 
 log "git: branch=$branch head=$head_sha ahead=$ahead behind=$behind dirty=$dirty_count"
 
+# The sync commits whatever is there at its tick, so a change made since its
+# last pull just waits for the next one (OpenClaw writes its memory notes
+# overnight, between ticks): logged, not a finding. A change older than that
+# pull is one the sync passed over, and nothing else will commit or push it.
+# A deletion has no time to read, so it counts as waiting.
+passed_over=0
+tree_state="tree clean"
 if [[ "$dirty_count" != "0" ]]; then
-  note_degraded "working tree is dirty ($dirty_count entries); the sync will commit and push all of it at the next tick"
-  printf '%s\n' "$dirty" | while IFS= read -r entry; do
-    log "  dirty: $entry"
-  done
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] || continue
+    path="${entry:3}"
+    path="${path##* -> }"
+    changed_at="$(stat -c %Y "$OPENCLAW_DIR/$path" 2>/dev/null || stat -f %m "$OPENCLAW_DIR/$path" 2>/dev/null || true)"
+    if (( ! had_fetch_head )) || { [[ "$changed_at" =~ ^[0-9]+$ ]] && (( changed_at < fetched_at )); }; then
+      passed_over=$(( passed_over + 1 ))
+      log "  dirty, older than the last pull: $entry"
+    else
+      log "  dirty, for the next tick: $entry"
+    fi
+  done <<<"$dirty"
+  tree_state="$dirty_count change(s) waiting for the next sync"
+fi
+if (( passed_over > 0 )); then
+  note_degraded "$passed_over uncommitted change(s) are older than the sync's last pull, so the sync passed over them and they are on this volume only"
+  tree_state="tree dirty"
 fi
 
 if [[ "$ahead" != "0" && "$ahead" != "unknown" ]]; then
@@ -529,7 +549,7 @@ fi
 # --- Verdict ----------------------------------------------------------------
 
 if (( ${#degraded[@]} == 0 )); then
-  log "OK: sync fresh, tree clean, nothing unpushed, governing files intact, reviewed config invariants hold"
+  log "OK: sync fresh, $tree_state, nothing unpushed, governing files intact, reviewed config invariants hold"
   exit 0
 fi
 

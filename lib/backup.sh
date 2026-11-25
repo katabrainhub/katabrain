@@ -27,6 +27,50 @@ readonly KB_BACKUP_BOUND_SECRETS="agent-client-secret"
 
 kb_backup_dir() { printf '%s' "${KATABRAIN_BACKUP_DIR:-$KB_CONFIG_DIR/backups}"; }
 
+# --- The backup directory ----------------------------------------------------------
+#
+# macOS keeps a program that launchd starts (the nightly backup, the routine
+# update and its rollback) off an external drive until that program was
+# granted access, and once it has asked with nobody there to answer, it
+# refuses silently. Docker Desktop holds that access already, so kb touches
+# backups only through a throwaway container: the pinned Postgres image, which
+# the database already uses, running as this user, without network. Linux
+# takes the same path, so there is one to test.
+
+# kb_dir_sh [-i] <dir> <script> [args...]: a POSIX sh script run in <dir>, in
+# that container. Its stdout passes through; with -i, so does stdin, which
+# is otherwise kept from the container (it would eat a prompt's answer).
+kb_dir_sh() {
+  local stdin=0 dir script
+  if [[ "$1" == -i ]]; then stdin=1; shift; fi
+  dir="$1" script="$2"
+  shift 2
+  local run=("$KB_DOCKER" run --rm --network none --user "$(id -u):$(id -g)" -v "$dir:/d"
+    --entrypoint sh "$PGVECTOR_IMAGE" -c "umask 077; cd /d && $script" sh "$@")
+  if (( stdin )); then "${run[@]:0:2}" -i "${run[@]:2}"; else "${run[@]}" < /dev/null; fi
+}
+
+# kb_abs_dir <file>: the absolute directory of <file>, which a bind mount needs.
+kb_abs_dir() { (cd "$(dirname "$1")" 2>/dev/null && pwd) || dirname "$1"; }
+
+# kb_backup_put <name>: stdin becomes <name> in the backup directory, written
+# as <name>.partial and renamed once complete. Prints its size in bytes.
+kb_backup_put() {
+  kb_dir_sh -i "$(kb_backup_dir)" \
+    'if cat > "$1.partial" && mv "$1.partial" "$1"; then wc -c < "$1"; else rm -f "$1.partial"; exit 1; fi' "$1"
+}
+
+# kb_backup_names: "<name> <bytes>" for each of this instance's backups in the
+# backup directory, newest first.
+kb_backup_names() {
+  kb_dir_sh "$(kb_backup_dir)" \
+    'for f in katabrain-"$1"-*.kbbackup; do [ -f "$f" ] && printf "%s %s\n" "$f" "$(wc -c < "$f")"; done; true' \
+    "$KB_INSTANCE" | sort -r
+}
+
+kb_backup_exists() { kb_dir_sh "$(kb_abs_dir "$1")" 'test -f "$1"' "$(basename "$1")"; }
+kb_backup_read() { kb_dir_sh "$(kb_abs_dir "$1")" 'cat -- "$1"' "$(basename "$1")"; }
+
 kb_cmd_backup() {
   local sub="${1:-}"
   case "$sub" in
@@ -49,13 +93,21 @@ kb_cmd_restore() {
       *) file="$arg" ;;
     esac
   done
-  [[ -n "$file" && -f "$file" ]] || die "usage: ./kb restore [--test] FILE  (./kb backup list shows them)"
+  [[ -n "$file" ]] || die "usage: ./kb restore [--test] FILE  (./kb backup list shows them)"
   kb_restore "$file" "$test" "$yes"
 }
 
 kb_sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 # --- Backup -------------------------------------------------------------------------
+
+# A backup that fails, from any step, leaves backup.failed for the alerts and
+# doctor; the next one that succeeds removes it.
+kb_backup_finish() {
+  local rc=$?
+  kb_backup_cleanup
+  if (( rc != 0 )); then date +%s > "$KB_CONFIG_DIR/backup.failed" 2>/dev/null || true; fi
+}
 
 KB_PAUSED=""
 kb_backup_cleanup() {
@@ -71,6 +123,7 @@ kb_backup_run() {
     to="${2:-}"
     [[ -n "$to" ]] || die "usage: ./kb backup --to DIR"
   fi
+  trap kb_backup_finish EXIT
   kb_brain_prepare
   kb_require_secret_store
   kb_guard_foreign_project
@@ -83,7 +136,10 @@ kb_backup_run() {
   fi
   local dir new_key=0 passphrase
   dir="$(kb_backup_dir)"
-  mkdir -p "$dir" && chmod 0700 "$dir" || die "cannot use $dir for backups"
+  # Docker creates a missing directory itself; here first, where it can.
+  mkdir -p "$dir" 2>/dev/null || true
+  kb_dir_sh "$dir" 'chmod 0700 . 2>/dev/null; : > .kb-write-test && rm -f .kb-write-test' ||
+    die "cannot write backups to $dir"
   if ! passphrase="$(secret_get backup-passphrase)"; then
     passphrase="$(secret_generate backup-passphrase)"
     secret_set backup-passphrase "$passphrase"
@@ -92,7 +148,6 @@ kb_backup_run() {
 
   KB_BACKUP_WORK="$(mktemp -d)"
   chmod 0700 "$KB_BACKUP_WORK"
-  trap kb_backup_cleanup EXIT
   local work="$KB_BACKUP_WORK"
 
   step "Backing up \"$KB_INSTANCE\""
@@ -142,24 +197,25 @@ kb_backup_run() {
 
   # Names have one-second resolution and sort by time; two backups in the
   # same second (an update's, then a rollback's) must not share one.
-  local file
-  file="$dir/katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
-  while [[ -e "$file" ]]; do
+  local existing name size file
+  existing="$(kb_backup_names | cut -d' ' -f1)"
+  name="katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
+  while grep -qxF "$name" <<<"$existing"; do
     sleep 1
-    file="$dir/katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
+    name="katabrain-$KB_INSTANCE-$(date -u +%Y%m%dT%H%M%SZ).kbbackup"
   done
-  ( umask 077
+  size="$( (
     tar -C "$work" -czf - . |
-      openssl enc -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -salt -pass fd:3 -out "$file.partial" \
-        3< <(printf '%s' "$passphrase") ) || { rm -f "$file.partial"; die "could not write the backup"; }
-  mv "$file.partial" "$file"
+      openssl enc -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -salt -pass fd:3 3< <(printf '%s' "$passphrase")
+  ) | kb_backup_put "$name")" || die "could not write the backup to $dir"
+  file="$dir/$name"
   unset passphrase
   kb_backup_cleanup
-  trap - EXIT
 
   printf '%s %s\n' "$(date +%s)" "$file" > "$KB_CONFIG_DIR/backup.last"
-  kb_backup_prune "$dir"
-  ok "$(kb_human_size "$file") written to $file (${pages:-?} pages, ${clients:-?} clients$([[ $agent == yes ]] && printf ', the agent'))"
+  rm -f "$KB_CONFIG_DIR/backup.failed"
+  kb_backup_prune
+  ok "$(kb_human_bytes "${size//[!0-9]/}") written to $file (${pages:-?} pages, ${clients:-?} clients$([[ $agent == yes ]] && printf ', the agent'))"
   if (( new_key )); then
     warn "first backup: the recovery passphrase is in $(kb_secret_store_name)."
     warn "To restore on another machine you need it too: save ./kb backup key in your password manager."
@@ -204,31 +260,33 @@ kb_backup_volume() {
   ok "$2 archived ($(kb_human_size "$out"))"
 }
 
-kb_human_size() {
-  local bytes
-  bytes="$(wc -c < "$1" | tr -d ' ')"
+kb_human_size() { kb_human_bytes "$(wc -c < "$1" | tr -d ' ')"; }
+kb_human_bytes() {
+  local bytes="${1:-0}"
   if (( bytes >= 1048576 )); then printf '%s MB' $(( bytes / 1048576 )); else printf '%s KB' $(( (bytes + 1023) / 1024 )); fi
 }
 
 # Keeps the newest KATABRAIN_BACKUP_KEEP (default 14) of this instance's backups.
 kb_backup_prune() {
-  local dir="$1" keep="${KATABRAIN_BACKUP_KEEP:-14}" old
+  local keep="${KATABRAIN_BACKUP_KEEP:-14}" old=()
   [[ "$keep" =~ ^[0-9]+$ ]] && (( keep > 0 )) || keep=14
-  old="$(find "$dir" -maxdepth 1 -name "katabrain-$KB_INSTANCE-*.kbbackup" -type f | sort -r | tail -n +"$(( keep + 1 ))")"
-  [[ -z "$old" ]] && return 0
-  while IFS= read -r f; do rm -f "$f"; done <<<"$old"
+  while IFS= read -r name; do [[ -n "$name" ]] && old+=("$name"); done < <(kb_backup_names | cut -d' ' -f1 | tail -n +"$(( keep + 1 ))")
+  (( ${#old[@]} > 0 )) || return 0
+  kb_dir_sh "$(kb_backup_dir)" 'rm -f -- "$@"' "${old[@]}" || { warn "could not remove the oldest backups"; return 0; }
   ok "kept the newest $keep backups"
 }
 
 kb_backup_list() {
   kb_load_settings
-  local dir f
+  kb_load_pins
+  kb_require_docker
+  local dir names name size
   dir="$(kb_backup_dir)"
   step "Backups of \"$KB_INSTANCE\" in $dir"
-  f="$(find "$dir" -maxdepth 1 -name "katabrain-$KB_INSTANCE-*.kbbackup" -type f 2>/dev/null | sort -r)"
-  [[ -n "$f" ]] || { say "  none yet"; next "./kb backup"; return 0; }
-  while IFS= read -r line; do say "  $(basename "$line")  $(kb_human_size "$line")"; done <<<"$f"
-  next "./kb restore --test $(head -1 <<<"$f")"
+  names="$(kb_backup_names)"
+  [[ -n "$names" ]] || { say "  none yet"; next "./kb backup"; return 0; }
+  while read -r name size; do say "  $name  $(kb_human_bytes "$size")"; done <<<"$names"
+  next "./kb restore --test $dir/$(head -1 <<<"$names" | cut -d' ' -f1)"
 }
 
 kb_backup_key() {
@@ -248,7 +306,8 @@ kb_restore_open() {
     passphrase="$(ask_secret "Recovery passphrase (./kb backup key printed it on the old machine)")" ||
       die "restore cancelled"
   fi
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -pass fd:3 -in "$file" 3< <(printf '%s' "$passphrase") 2>/dev/null |
+  kb_backup_read "$file" |
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter "$KB_BACKUP_ITER" -pass fd:3 3< <(printf '%s' "$passphrase") 2>/dev/null |
     tar -xzf - -C "$work" 2>/dev/null || die "cannot open $file: wrong passphrase, or not a KataBrain backup"
   unset passphrase
   [[ -f "$work/manifest.env" && -f "$work/SHA256SUMS" ]] || die "$file is not a KataBrain backup"
@@ -281,6 +340,7 @@ kb_restore() {
   kb_load_pins
   kb_require_docker
   kb_require_secret_store
+  kb_backup_exists "$file" || die "no backup at $file  (./kb backup list shows them)"
   work="$(mktemp -d)"
   chmod 0700 "$work"
   KB_BACKUP_WORK="$work"
@@ -514,6 +574,16 @@ kb_backup_unschedule() {
   kb_load_settings
   kb_schedule_remove backup
   ok "daily backups unscheduled"
+}
+
+# When the last backup attempt failed (see kb_backup_finish), as local time;
+# nothing once a backup has succeeded since.
+kb_backup_failed_at() {
+  local when
+  [[ -f "$KB_CONFIG_DIR/backup.failed" ]] || return 1
+  read -r when < "$KB_CONFIG_DIR/backup.failed" || return 1
+  [[ "$when" =~ ^[0-9]+$ ]] || return 1
+  date -r "$when" '+%b %d %H:%M' 2>/dev/null || date -d "@$when" '+%b %d %H:%M'
 }
 
 # For kb status and the morning summary: seconds since the last backup, or

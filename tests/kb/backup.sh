@@ -123,6 +123,40 @@ grep -q '11 pages, but the backup recorded 12' <<<"$out" || die "the page mismat
 rm -f "$STUB_DIR/facts"
 ok "restore --test restores into a throwaway brain, re-stamps it, compares it with the backup, and removes it"
 
+# --- the backup directory, only through a container -----------------------------------
+#
+# macOS refuses a job launchd starts on an external drive; Docker Desktop is
+# allowed. With the container's mount mapped elsewhere, any read or write kb
+# made of the directory itself would miss.
+touch "$STUB_DIR/store-elsewhere"
+dir="$work/config/backups"
+on_host="$(find "$dir" -name '*.kbbackup' | wc -l | tr -d ' ')"
+out="$(kb backup 2>&1)" || die "a backup through the container failed: $out"
+[[ "$(find "$dir" -name '*.kbbackup' | wc -l | tr -d ' ')" == "$on_host" ]] || die "kb wrote the backup itself"
+stored="$(find "$STUB_DIR/store$dir" -name 'katabrain-kbbackup-*.kbbackup')"
+[[ -n "$stored" && -z "$(find "$STUB_DIR/store$dir" -name '*.partial')" ]] ||
+  die "the container did not write and rename the backup: $out"
+[[ "$(ls -l "$stored" | cut -c1-10)" == "-rw-------" ]] || die "the container left the backup readable by others"
+out="$(kb backup list 2>&1)"
+grep -q "$(basename "$stored")" <<<"$out" || die "list did not read the directory through the container: $out"
+out="$(kb restore --test "$dir/$(basename "$stored")" 2>&1)" || die "restore did not read the backup through the container: $out"
+rm -f "$STUB_DIR/store-elsewhere"
+rm -rf "$STUB_DIR/store"
+ok "backups are written, renamed, listed and read only through a container"
+
+touch "$STUB_DIR/store-denied"
+out="$(kb backup 2>&1)" && die "a backup the directory refused was reported as done: $out"
+grep -q 'cannot write backups to' <<<"$out" || die "the refusal was not named: $out"
+[[ -f "$work/config/backup.failed" ]] || die "the failed backup was not recorded"
+out="$(kb notify summary --print 2>&1)" || true
+grep -q 'The backup at .* failed' <<<"$out" || die "a failed backup raised no alert: $out"
+rm -f "$STUB_DIR/store-denied"
+out="$(kb backup 2>&1)" || die "the backup after the refusal failed: $out"
+[[ ! -f "$work/config/backup.failed" ]] || die "a backup that succeeded left the failure recorded"
+out="$(kb notify summary --print 2>&1)" || true
+if grep -q 'The backup at .* failed' <<<"$out"; then die "the alert outlived the next good backup: $out"; fi
+ok "a failed backup is recorded and raised until one succeeds"
+
 # --- restore -----------------------------------------------------------------------------------
 
 printf 'sk-proj-TESTONLY-ROTATED00000000000000' > "$STUB_DIR/keychain/com.katabrain.kbbackup__openai-api-key"

@@ -92,6 +92,24 @@ case "${1:-}" in
     ;;
   run)
     record_env "$@"
+    # kb_dir_sh: the script runs here, in the mounted directory. With
+    # $STUB_DIR/store-elsewhere the mount maps to $STUB_DIR/store<dir> instead,
+    # so a test can tell kb's own reads and writes of <dir> from the
+    # container's; $STUB_DIR/store-denied makes the container fail.
+    if [[ "$*" == *" -v "*":/d "*"--entrypoint sh "* ]]; then
+      host="" script="" args=()
+      while (( $# )); do
+        case "$1" in
+          -v) [[ "$2" == *:/d ]] && host="${2%:/d}"; shift 2 ;;
+          -c) script="$2"; shift 3; args=("$@"); break ;;
+          *) shift ;;
+        esac
+      done
+      [[ ! -f "$STUB_DIR/store-denied" ]] || { echo "stub: the backup directory is not reachable" >&2; exit 1; }
+      [[ ! -f "$STUB_DIR/store-elsewhere" ]] || host="$STUB_DIR/store$host"
+      mkdir -p "$host"
+      cd "$host" && exec sh -c "${script/cd \/d && /}" sh ${args[@]+"${args[@]}"}
+    fi
     case "$*" in
       *"--entrypoint tar"*" -cf - ."*) tar -C "$STUB_DIR/vol/$(vol_of "$@")" -cf - . ; exit $? ;;  # GNU-only flags ignored
       *"--entrypoint tar"*" -xpf -"*) mkdir -p "$STUB_DIR/vol/$(vol_of "$@")"; tar -C "$STUB_DIR/vol/$(vol_of "$@")" -xpf - ; exit $? ;;

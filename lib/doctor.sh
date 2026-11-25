@@ -57,8 +57,9 @@ kb_cmd_doctor() {
       backup) step "Fix: taking a backup"; kb_self backup || warn "the backup did not finish" ;;
       restore-test)
         local newest
-        newest="$(find "$(kb_backup_dir)" -maxdepth 1 -name "katabrain-$KB_INSTANCE-*.kbbackup" -type f 2>/dev/null | sort -r | head -n 1)"
+        newest="$(kb_backup_names | head -n 1 | cut -d' ' -f1)"
         if [[ -n "$newest" ]]; then
+          newest="$(kb_backup_dir)/$newest"
           step "Fix: proving the newest backup restores"
           kb_self restore --test "$newest" || warn "the newest backup did not restore cleanly"
         fi
@@ -186,6 +187,9 @@ kb_doctor_run() {
     doc_warn "the last backup is $(( age / 86400 )) days old" backup
   else
     doc_ok "last backup $(( age / 3600 )) hours ago"
+  fi
+  if kb_backup_failed_at >/dev/null; then
+    doc_warn "the last backup attempt failed, at $(kb_backup_failed_at); its log: $(kb_job_log backup)" backup
   fi
   if [[ -f "$KB_CONFIG_DIR/restore.tested" ]]; then
     read -r tested _ < "$KB_CONFIG_DIR/restore.tested" || tested=0
