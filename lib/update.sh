@@ -177,7 +177,8 @@ kb_update_rollback() {
   local backup from target
   backup="$(kb_update_state "$state" BACKUP)" from="$(kb_update_state "$state" FROM)" target="$(kb_update_state "$state" TO)"
   step "Rolling back to $from"
-  [[ -f "$backup" ]] || die "the pre-update backup $backup is missing; restore another one with ./kb restore"
+  kb_brain_prepare
+  kb_backup_exists "$backup" || die "the pre-update backup $backup is missing; restore another one with ./kb restore"
   kb_self restore --yes "$backup" || die "restoring $backup failed; try it by hand: ./kb restore $backup"
   kb_self up || die "the previous release did not start after the restore; ./kb doctor"
   rm -f "$state"

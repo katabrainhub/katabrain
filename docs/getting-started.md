@@ -36,7 +36,7 @@ your own brain.
 ## 1. Set up
 
 ```sh
-git clone --branch v0.1.4 https://github.com/katabrainhub/katabrain.git
+git clone --branch v0.1.5 https://github.com/katabrainhub/katabrain.git
 cd katabrain
 ./kb setup --brain-only
 ```

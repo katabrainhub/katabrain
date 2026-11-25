@@ -27,8 +27,17 @@ Each backup is a single `.kbbackup` file with:
 The file is encrypted (AES-256, the key derived from a passphrase with
 PBKDF2, 600,000 rounds), so it can go to a synced folder or another disk. The
 14 newest backups are kept (`KATABRAIN_BACKUP_KEEP` in the settings changes
-that). `./kb status` and the morning summary say when the last one ran, and an
-alert fires when two days pass without one.
+that). `./kb status` and the morning summary say when the last one ran. An
+alert fires when a backup fails, and when two days pass without one.
+
+kb reads and writes the backup directory only through a throwaway container
+(the pinned Postgres image, as you, without network). On macOS this matters
+for a directory on an external drive: macOS keeps a program that launchd
+starts away from the drive until it is granted access. With nobody there to
+answer at night, it refuses, and it keeps refusing without asking again.
+Docker Desktop already has that access, so the nightly backup, the nightly
+update and an update's rollback reach the drive without asking you for
+anything.
 
 ## Keep the passphrase
 

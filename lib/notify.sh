@@ -107,7 +107,12 @@ kb_notify_collect_release() {
 # A backup counts once there has been one; from then on, two days without a
 # new one is an alert.
 kb_notify_collect_backup() {
-  local age
+  local age failed
+  # A failed attempt is an alert at once: a nightly one fails while nobody
+  # looks, and the backup it leaves the summary counting from gets older.
+  if failed="$(kb_backup_failed_at)"; then
+    alert "The backup at $failed failed. Its log: $(kb_job_log backup); ./kb backup tries again and says why."
+  fi
   if ! age="$(kb_backup_age)"; then
     note "Backups: none yet (./kb backup schedule makes them daily)."
   elif (( age > 2 * 86400 )); then
@@ -435,6 +440,12 @@ kb_schedule_remove() {
     rm -f "$dir/$unit.service" "$dir/$unit.timer"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi
+}
+
+# kb_job_log <job>: where a scheduled job's output goes, for a message.
+kb_job_log() {
+  if [[ "$(uname -s)" == Darwin ]]; then printf '%s' "$KB_CONFIG_DIR/notify/$1.log"
+  else printf 'journalctl --user -u %s' "$(kb_job_unit "$1")"; fi
 }
 
 kb_job_scheduled() {
