@@ -224,10 +224,18 @@ if [[ -z "$GOVERNING_BASELINE" ]]; then
 elif git -C "$OPENCLAW_DIR" merge-base --is-ancestor "$GOVERNING_BASELINE" HEAD 2>/dev/null; then
   range="$GOVERNING_BASELINE..HEAD"
   agent_commits="$(git -C "$OPENCLAW_DIR" log --author="$AGENT_AUTHOR" --oneline "$range" -- "${GOVERNING_PATHS[@]}" 2>/dev/null | wc -l | tr -d ' ')"
+  # What was reviewed is the content at the baseline. Commits that leave it
+  # as it was, give or take whitespace, need no review: OpenClaw rewrites
+  # openclaw.json without its final newline on every start.
+  if [[ "$agent_commits" != 0 ]] &&
+      git -C "$OPENCLAW_DIR" diff --quiet --ignore-all-space --ignore-blank-lines "$GOVERNING_BASELINE" HEAD -- "${GOVERNING_PATHS[@]}" 2>/dev/null; then
+    log "governing files: $agent_commits commit(s) since $GOVERNING_BASELINE change only whitespace; the content is as reviewed"
+    agent_commits=0
+  fi
   if [[ "$agent_commits" =~ ^[0-9]+$ ]] && (( agent_commits > 0 )); then
     note_degraded "$agent_commits container-authored commit(s) since $GOVERNING_BASELINE touch governing files and NEED REVIEW. git-sync commits everything as '$AGENT_AUTHOR', so this names the committer, not the editor: AlphaClaw rewriting openclaw.json after a UI toggle looks identical. Review: git -C $OPENCLAW_DIR log -p $range -- ${GOVERNING_PATHS[*]} ; if accepted, record the reviewed head in $OPENCLAW_DIR/.governing-baseline"
   else
-    log "governing files: no container-authored commits since $GOVERNING_BASELINE"
+    log "governing files: nothing to review since $GOVERNING_BASELINE"
   fi
 else
   # A check that quietly stops checking is the failure this file exists to

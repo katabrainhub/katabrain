@@ -53,9 +53,33 @@ ok "alerts are silent while all is well"
 printf '%s\n' '[gateway] ⚠️ anthropic (claude-sonnet-5-5) returned a billing error — check your account' \
   > "$STUB_DIR/logs.kbnotify-agent-1"
 out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
-grep -q "The agent's model provider refused for billing" <<<"$out" || die "a billing refusal raised no alert: $out"
+grep -q "The agent's model provider (anthropic) refused for billing" <<<"$out" || die "a billing refusal raised no alert: $out"
+# Nothing calls the model afterwards: the log goes quiet, the credit is still gone.
 rm -f "$STUB_DIR/logs.kbnotify-agent-1"
-ok "the agent's model provider refusing for billing is an alert"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+grep -q "refused for billing" <<<"$out" || die "the refusal was forgotten once the log went quiet: $out"
+printf '%s\n' '[gateway] [model-fetch] response provider=openai api=openai-embeddings model=text-embedding-3-small status=200' \
+  > "$STUB_DIR/logs.kbnotify-agent-1"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+grep -q "refused for billing" <<<"$out" || die "another provider's answer cleared the refusal: $out"
+printf '%s\n' '[gateway] [model-fetch] response provider=anthropic api=anthropic-messages model=claude-sonnet-5-5 status=200' \
+  > "$STUB_DIR/logs.kbnotify-agent-1"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+if grep -q "refused for billing" <<<"$out"; then die "the provider answering again did not clear the refusal: $out"; fi
+rm -f "$STUB_DIR/logs.kbnotify-agent-1"
+ok "a billing refusal is an alert until that provider answers again"
+
+printf 'today 1.20 yesterday 13.64\n' > "$STUB_DIR/spend"
+out="$(kb notify summary --print 2>&1)" || die "summary failed: $out"
+grep -qF 'Agent model spend: $13.64 yesterday, $1.20 today so far.' <<<"$out" || die "the summary did not show the spend: $out"
+if grep -q 'model spend today passed' <<<"$out"; then die "spend under the limit raised an alert: $out"; fi
+printf 'today 6.10 yesterday 13.64\n' > "$STUB_DIR/spend"
+out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"
+grep -qF 'model spend today passed $5' <<<"$out" || die "spend over the limit raised no alert: $out"
+rm -f "$STUB_DIR/spend"
+out="$(kb notify summary --print 2>&1)" || die "summary failed: $out"
+if grep -q 'model spend' <<<"$out"; then die "spend was shown without the agent reporting any: $out"; fi
+ok "the agent's model spend is in the summary, and past the daily limit it is an alert"
 
 printf '73.03%%\n' > "$STUB_DIR/mem.kbnotify-agent-1"
 out="$(kb notify alerts --print 2>&1)" || die "alerts failed: $out"

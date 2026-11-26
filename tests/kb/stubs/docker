@@ -137,6 +137,8 @@ case "${1:-}" in
         exit 0
         ;;
       *"gbrain --version"*) printf 'gbrain %s\n' "$(pins GBRAIN_VERSION)" ;;
+      # $STUB_DIR/spend: what katabrain-agent-spend prints.
+      *"katabrain-agent-spend"*) [[ -f "$STUB_DIR/spend" ]] && cat "$STUB_DIR/spend"; exit 0 ;;
       *"katabrain-agent-versions"*)
         file_or "$STUB_DIR/agent-versions" "alphaclaw $(pins ALPHACLAW_VERSION)" "openclaw $(pins OPENCLAW_VERSION)" \
           "plugin @openclaw/telegram $(pins OPENCLAW_VERSION)"

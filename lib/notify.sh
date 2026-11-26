@@ -189,9 +189,37 @@ kb_notify_collect_agent() {
     if [[ -n "$line" ]]; then alert "Agent self-check: $line"; fi
   done <<<"$degraded"
   # The model provider refusing for billing stops every reply, and only the
-  # agent's own log says why.
-  if "$KB_DOCKER" logs --since 35m "$(kb_agent_container)" 2>&1 | grep -q 'returned a billing error'; then
-    alert "The agent's model provider refused for billing (no credit left?); the agent cannot answer. Top up, then: ./kb compose restart agent"
+  # agent's own log says why. A refusal stands until that provider answers
+  # again: with nothing calling the model meanwhile, the log goes quiet while
+  # the credit is still gone.
+  local billing="$KB_CONFIG_DIR/notify/agent-billing" refused="" entry
+  if [[ -f "$billing" ]]; then read -r refused < "$billing" || refused=""; fi
+  while IFS= read -r entry; do
+    case "$entry" in
+      *"returned a billing error"*)
+        refused="$(sed -E 's/.*[^a-z0-9-]([a-z0-9-]+) \([^)]*\) returned a billing error.*/\1/' <<<"$entry")" ;;
+      *"status=2"*) if [[ -n "$refused" && "$entry" == *"provider=$refused "* ]]; then refused=""; fi ;;
+    esac
+  done < <("$KB_DOCKER" logs --since 35m "$(kb_agent_container)" 2>&1 |
+    grep -E 'returned a billing error|\[model-fetch\] response provider=[a-z0-9-]+ .*status=2[0-9][0-9]' || true)
+  if [[ -n "$refused" ]]; then
+    mkdir -p "$KB_CONFIG_DIR/notify"
+    printf '%s\n' "$refused" > "$billing"
+    alert "The agent's model provider ($refused) refused for billing (no credit left?); the agent cannot answer. Top up, then: ./kb compose restart agent"
+  else
+    rm -f "$billing"
+  fi
+  # What the model calls cost, from the usage the agent records. The alert's
+  # words do not change with the amount, so it repeats on the 12-hour cycle
+  # rather than every half hour.
+  local spend today yesterday limit="${KATABRAIN_AGENT_SPEND_ALERT:-5}"
+  spend="$(kb_compose exec -T agent katabrain-agent-spend 2>/dev/null || true)"
+  read -r _ today _ yesterday <<<"$spend" || true
+  if [[ "${today:-}" =~ ^[0-9]+\.[0-9]+$ && "${yesterday:-}" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    note "Agent model spend: \$$yesterday yesterday, \$$today today so far."
+    if [[ "$limit" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v a="$today" -v b="$limit" 'BEGIN { exit !(a + 0 >= b + 0) }'; then
+      alert "The agent's model spend today passed \$$limit (KATABRAIN_AGENT_SPEND_ALERT). ./kb openclaw cron list shows what runs on its own; docs/telegram-agent.md explains the costs."
+    fi
   fi
   # At its memory limit Docker restarts the agent, mid-conversation.
   local mem
