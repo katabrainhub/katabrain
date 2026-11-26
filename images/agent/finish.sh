@@ -78,6 +78,13 @@ wait_for_openclaw_state() {
 # The files whose changes the agent self-check holds for review.
 read -r -a GOVERNING <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md workspace/hooks/katabrain workspace/skills/capture workspace/skills/query openclaw.json}"
 
+# governed_changed_since <commit>: the governing files differ from their
+# content at <commit> beyond whitespace (OpenClaw rewrites openclaw.json
+# without its final newline on every start; that is nothing to review).
+governed_changed_since() {
+  ! git -C "$OPENCLAW_DIR" diff --quiet --ignore-all-space --ignore-blank-lines "$1" HEAD -- "${GOVERNING[@]}" 2>/dev/null
+}
+
 # commit_changes <message>: commits and pushes the working tree, then moves the
 # governing-file baseline past that commit, which is kb's own change, made at
 # the owner's request. Only when no earlier, unreviewed commit touched a
@@ -88,7 +95,8 @@ commit_changes() {
   local unreviewed=0 baseline
   if [[ -f "$BASELINE_FILE" ]]; then
     baseline="$(tr -d '[:space:]' < "$BASELINE_FILE")"
-    unreviewed="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" 2>/dev/null | wc -l | tr -d ' ')"
+    governed_changed_since "$baseline" &&
+      unreviewed="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" 2>/dev/null | wc -l | tr -d ' ')"
   fi
   if [[ -n "$(git -C "$OPENCLAW_DIR" status --porcelain)" ]]; then
     env ALPHACLAW_ROOT_DIR=/data HOME=/data alphaclaw git-sync --message "$1" >/dev/null ||
@@ -125,7 +133,9 @@ review() {
   [[ -n "$baseline" ]] || fail "no governing-file baseline is recorded; run ./kb agent finish" 64
   git -C "$OPENCLAW_DIR" merge-base --is-ancestor "$baseline" HEAD ||
     fail "the baseline $baseline is not in the history; investigate before accepting anything" 64
-  count="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" | wc -l | tr -d ' ')"
+  count=0
+  governed_changed_since "$baseline" &&
+    count="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" | wc -l | tr -d ' ')"
   if (( count > 0 )); then
     printf '%s commit(s) since %s change governing files:\n\n' "$count" "$baseline"
     git -C "$OPENCLAW_DIR" -c color.ui=never log --stat -p --format='commit %h %ad  %an%n    %s' --date=short \
@@ -314,6 +324,38 @@ if (( ! audio_set && openai_key )); then
   openclaw_live config set tools.media.audio '{"enabled":true}' --strict-json >/dev/null
   changed+=(openclaw.json)
   log "voice notes are transcribed with OpenAI's gpt-4o-mini-transcribe"
+fi
+
+# Defaults for what OpenClaw leaves unset, each applied only while unset:
+# - The heartbeat: a turn every 30 minutes in the main conversation, which
+#   resends all of it. With the prompt cache expired between turns, that cost
+#   about $14 a day on Sonnet, with nothing to do (no HEARTBEAT.md). Off;
+#   docs/telegram-agent.md shows a cheap way back on.
+# - The conversation: OpenClaw never starts a new one on its own, and every
+#   message resends it whole. After 4 hours of silence the next message
+#   starts afresh; the brain and the agent's notes carry what matters.
+# - Safe bins: stream filters that run without an approval, stdin only.
+#   OpenClaw's six, plus grep and sort, which it ships profiles for.
+read -r heartbeat_set reset_set bins_set < <(node -e '
+  const c = require(process.argv[1]);
+  const s = c.session || {};
+  console.log(c.agents?.defaults?.heartbeat ? 1 : 0,
+    s.reset || s.resetByType || s.resetByChannel || s.idleMinutes ? 1 : 0,
+    Array.isArray(c.tools?.exec?.safeBins) ? 1 : 0);' "$OPENCLAW_DIR/openclaw.json")
+if (( ! heartbeat_set )); then
+  openclaw_live config set agents.defaults.heartbeat '{"every":"0m"}' --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "the heartbeat is off (it resent the whole conversation every 30 minutes)"
+fi
+if (( ! reset_set )); then
+  openclaw_live config set session.reset '{"mode":"idle","idleMinutes":240}' --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "a conversation starts afresh after 4 hours of silence"
+fi
+if (( ! bins_set )); then
+  openclaw_live config set tools.exec.safeBins '["cut","uniq","head","tail","tr","wc","grep","sort"]' --strict-json >/dev/null
+  changed+=(openclaw.json)
+  log "grep and sort filter command output without an approval, like head and tail"
 fi
 
 # A chat channel must not rewrite the agent's configuration on its own

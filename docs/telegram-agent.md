@@ -87,11 +87,13 @@ this machine only.
 They come from a job on this machine (launchd on macOS, a systemd user timer
 on Linux), not from the agent, so they still arrive when the agent is the
 thing that broke. The summary covers the brain (pages, embeddings, health
-score), the last dream cycle, persistence, and the agent's self-check. Alerts
-stay silent while all is well, and repeat the same problem at most every 12
-hours: the brain or the agent down, a dream cycle that stopped completing,
-page pushes GitHub rejects, a self-check finding, or a GitHub token that
-expires within two weeks.
+score), the last dream cycle, persistence, the agent's self-check and what
+its model calls cost yesterday and today. Alerts stay silent while all is
+well, and repeat the same problem at most every 12 hours: the brain or the
+agent down, a dream cycle that stopped completing, page pushes GitHub
+rejects, a self-check finding, a GitHub token that expires within two weeks,
+the model provider refusing for billing, or the day's model spend passing
+`KATABRAIN_AGENT_SPEND_ALERT` (US dollars in the settings; 5 when unset).
 
 On a Linux server, run `loginctl enable-linger $USER` once so the timers run
 while you are logged out.
@@ -103,12 +105,18 @@ while you are logged out.
   the database is on.
 - Its exec policy is OpenClaw's *cautious* preset: the Gbrain thin client is
   allowed, and anything else asks first. On Telegram, asking means refusing,
-  since there is nobody to approve it.
+  since there is nobody to approve it. Stream filters run without asking when
+  they only read a command's output: `grep`, `sort`, `head`, `tail`, `cut`,
+  `tr`, `uniq`, `wc` (OpenClaw's safe bins). Its rules tell it to read and
+  edit files with its own tools, which need no approval, to leave `git` to the
+  hourly sync, and never to print a secret.
 - Changes to its instructions (`AGENTS.md`, `SOUL.md`, `USER.md`,
   `IDENTITY.md`, the memory contract and skills, `openclaw.json`) are flagged
   by its hourly self-check until you review them with `./kb agent review`. It
   shows each change (values of secret-looking keys redacted) and, on your yes,
-  records what you reviewed. Accept only changes you or a kb step made.
+  records what you reviewed. Accept only changes you or a kb step made. A
+  commit that leaves the content as you reviewed it, give or take whitespace,
+  needs no review: OpenClaw rewrites `openclaw.json` on every start.
 - Its brain credential reads and writes memory and nothing else: it cannot
   register clients, change scopes or see the job queue. Its rules tell it never
   to ask you to widen that; administer the brain from this machine with
@@ -128,6 +136,47 @@ The gateway's own dashboard asks for that token: `./kb agent token | pbcopy`
 copies it without showing it. `./kb gbrain <command>` does the same for the
 brain. Commands that call a model provider, such as
 `./kb openclaw memory index`, get the provider keys AlphaClaw holds.
+
+Shorter, from any folder, with two lines in `~/.zshrc` (or `~/.bashrc`):
+
+```sh
+alias kb="$HOME/katabrain/kb"
+alias openclaw="$HOME/katabrain/kb openclaw"
+```
+
+Then `openclaw plugins list`, `kb gbrain doctor`, `kb status`. Keep the name
+`gbrain` for a Gbrain CLI you may have installed yourself; this one is
+`kb gbrain`.
+
+## What it costs
+
+Every reply sends the model the agent's standing instructions (OpenClaw's
+own, its tools and skills, and the workspace files: about 55,000 tokens) plus
+the conversation so far. Anthropic's prompt cache bills a repeat of the same
+text at a tenth of the price within 5 minutes; after a longer pause, the
+whole of it is written again at 1.25 times the price. On Sonnet that is about
+$0.02 per reply in a running exchange, and about $0.15 for the first one
+after a pause, more as the conversation grows. Two OpenClaw defaults make it
+grow without you: kb sets both, unless you set them yourself.
+
+- **The heartbeat is off.** By default OpenClaw runs a turn every 30 minutes
+  in the main conversation, which resent all of it with the cache expired
+  each time: about $14 a day with nothing for it to do. To have the agent
+  check on things by itself, give it a `HEARTBEAT.md` and keep each run small:
+
+  ```sh
+  ./kb openclaw config set agents.defaults.heartbeat \
+    '{"every":"2h","isolatedSession":true,"lightContext":true,"activeHours":{"start":"08:00","end":"22:00"}}' --strict-json
+  ```
+
+- **A conversation starts afresh after 4 hours of silence**
+  (`session.reset`). OpenClaw otherwise keeps one conversation forever. What
+  matters is in the brain and the agent's notes; `/new` starts afresh at any
+  time, `/compact` summarizes instead.
+
+The morning summary shows the day's spend, and an alert fires past
+`KATABRAIN_AGENT_SPEND_ALERT`. Separate Anthropic keys for the brain and the
+agent show each one's spend in Anthropic's console, each with its own limit.
 
 ## The agent's own memory, and voice notes
 
