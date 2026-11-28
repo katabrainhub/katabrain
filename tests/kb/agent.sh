@@ -153,7 +153,7 @@ ok "agent review shows the governed changes and records the reviewed head only o
 # --- tools ---------------------------------------------------------------------------------
 
 tools="$work/config/agent-tools"
-[[ -d "$tools" && "$(stat -f %Lp "$tools" 2>/dev/null || stat -c %a "$tools")" == 700 ]] ||
+[[ -d "$tools" && "$(ls -ld "$tools" | cut -c1-10)" == "drwx------" ]] ||
   die "kb up did not create the agent's tools folder, private"
 out="$(kb agent tools 2>&1)" || die "listing the tools failed: $out"
 grep -q 'none yet' <<<"$out" || die "an empty tools folder was not explained: $out"
