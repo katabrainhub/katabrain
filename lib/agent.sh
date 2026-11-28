@@ -24,7 +24,8 @@ kb_cmd_agent() {
     password) kb_agent_password "$@" ;;
     token) kb_agent_token "$@" ;;
     review) kb_agent_review "$@" ;;
-    *) die "usage: ./kb agent pair | finish | review | password | token" ;;
+    tools) kb_agent_tools "$@" ;;
+    *) die "usage: ./kb agent pair | finish | review | tools | password | token" ;;
   esac
 }
 
@@ -40,6 +41,8 @@ kb_agent_require_running() {
 # Called by kb up once the brain is healthy.
 kb_agent_up() {
   kb_agent_register
+  mkdir -p "$(kb_agent_tools_dir)" && chmod 0700 "$(kb_agent_tools_dir)" ||
+    die "cannot create the agent's tools folder $(kb_agent_tools_dir)"
 
   step "Starting the agent"
   kb_settle_health "$(kb_agent_container)"
@@ -271,6 +274,69 @@ kb_agent_review() {
   kb_compose exec -T agent katabrain-agent-finish --accept "$head" >/dev/null ||
     die "could not record the review"
   ok "reviewed up to $head; the self-check now checks from there"
+}
+
+# --- Your own tools -------------------------------------------------------------------
+#
+# A folder on this machine is mounted read-only at /opt/owner-tools in the
+# agent. A program there that you allow runs without an approval: the agent
+# can run it but not change it, so the approval you gave stays meaningful.
+# Allowing a program in the agent's own volume instead would let it rewrite
+# the program and run anything (the self-check reports such an entry).
+#
+#   ./kb agent tools                 the folder, its programs, which are allowed
+#   ./kb agent tools allow <name>    let the agent run /opt/owner-tools/<name>
+#   ./kb agent tools deny <name>     take that back
+
+readonly KB_OWNER_TOOLS=/opt/owner-tools
+
+# kb_agent_tools_allowed: the allowlisted patterns under /opt/owner-tools, one a line.
+kb_agent_tools_allowed() {
+  kb_compose exec -T agent katabrain-openclaw approvals get --json 2>/dev/null |
+    grep -oE "\"pattern\": *\"$KB_OWNER_TOOLS/[^\"]+\"" | sed -E 's/.*"([^"]+)"$/\1/' || true
+}
+
+kb_agent_tools() {
+  local sub="${1:-list}" name="${2:-}" dir
+  kb_brain_prepare
+  kb_agent_enabled || die "this brain has no agent"
+  dir="$(kb_agent_tools_dir)"
+  case "$sub" in
+    list)
+      [[ $# -le 1 ]] || die "usage: ./kb agent tools [list | allow <name> | deny <name>]"
+      kb_agent_require_running
+      step "The agent's tools, from $dir (read-only at $KB_OWNER_TOOLS)"
+      local allowed f any=0
+      allowed="$(kb_agent_tools_allowed)"
+      for f in "$dir"/*; do
+        [[ -f "$f" ]] || continue
+        any=1
+        if grep -qxF "$KB_OWNER_TOOLS/${f##*/}" <<<"$allowed"; then say "  ${f##*/}  allowed"
+        elif [[ -x "$f" ]]; then say "  ${f##*/}  not allowed (./kb agent tools allow ${f##*/})"
+        else say "  ${f##*/}  not executable (chmod +x it to allow it)"; fi
+      done
+      (( any )) || say "  none yet: put a program in $dir, chmod +x it, then ./kb agent tools allow <name>"
+      ;;
+    allow|deny)
+      [[ $# -eq 2 && "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "usage: ./kb agent tools $sub <name>"
+      kb_agent_require_running
+      if [[ "$sub" == allow ]]; then
+        [[ -f "$dir/$name" ]] || die "no program $name in $dir"
+        [[ -x "$dir/$name" ]] || die "$dir/$name is not executable: chmod +x it first"
+        kb_compose exec -T agent test -x "$KB_OWNER_TOOLS/$name" ||
+          die "the agent does not see $KB_OWNER_TOOLS/$name; ./kb up mounts the folder"
+        kb_compose exec -T agent katabrain-openclaw approvals allowlist add --agent main "$KB_OWNER_TOOLS/$name" >/dev/null ||
+          die "OpenClaw did not add $KB_OWNER_TOOLS/$name to the allowlist"
+        ok "the agent may run $KB_OWNER_TOOLS/$name without asking"
+        say "  It must call it by that full path, alone: a pipe, redirect or env prefix asks again."
+      else
+        kb_compose exec -T agent katabrain-openclaw approvals allowlist remove --agent main "$KB_OWNER_TOOLS/$name" >/dev/null ||
+          die "OpenClaw did not remove $KB_OWNER_TOOLS/$name from the allowlist"
+        ok "$KB_OWNER_TOOLS/$name asks for an approval again"
+      fi
+      ;;
+    *) die "usage: ./kb agent tools [list | allow <name> | deny <name>]" ;;
+  esac
 }
 
 kb_agent_token() {

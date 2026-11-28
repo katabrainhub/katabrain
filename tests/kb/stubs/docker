@@ -137,6 +137,15 @@ case "${1:-}" in
         exit 0
         ;;
       *"gbrain --version"*) printf 'gbrain %s\n' "$(pins GBRAIN_VERSION)" ;;
+      # $STUB_DIR/allowlist: the agent's allowlisted patterns.
+      *"approvals allowlist add --agent main "*) echo "${*: -1}" >> "$STUB_DIR/allowlist"; exit 0 ;;
+      *"approvals allowlist remove --agent main "*)
+        grep -vxF "${*: -1}" "$STUB_DIR/allowlist" > "$STUB_DIR/allowlist.new" 2>/dev/null || true
+        mv "$STUB_DIR/allowlist.new" "$STUB_DIR/allowlist"; exit 0 ;;
+      *"approvals get --json"*)
+        printf '{"agents":{"main":{"allowlist":['
+        [[ -f "$STUB_DIR/allowlist" ]] && sed 's/.*/{"pattern": "&"}/' "$STUB_DIR/allowlist" | paste -sd, - | tr -d '\n'
+        printf ']}}}\n'; exit 0 ;;
       # $STUB_DIR/spend: what katabrain-agent-spend prints.
       *"katabrain-agent-spend"*) [[ -f "$STUB_DIR/spend" ]] && cat "$STUB_DIR/spend"; exit 0 ;;
       *"katabrain-agent-versions"*)

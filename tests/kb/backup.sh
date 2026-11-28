@@ -53,6 +53,10 @@ mkdir -p "$STUB_DIR/vol/kbbackup_postgres-data"
 
 # --- backup ---------------------------------------------------------------------------
 
+# A program written for the agent lives only on this machine.
+mkdir -p "$work/config/agent-tools"
+printf '#!/bin/sh\necho collected\n' > "$work/config/agent-tools/market-collect"
+chmod 0755 "$work/config/agent-tools/market-collect"
 : > "$STUB_DIR/argv.log"
 out="$(kb backup 2>&1)" || die "backup failed: $out"
 file="$(find "$work/config/backups" -name 'katabrain-kbbackup-*.kbbackup' | head -1)"
@@ -67,7 +71,8 @@ assert_no_secret_in_argv "$(keychain backup-passphrase)"
 ok "backup writes one encrypted, private file, pausing the brain only around its volume"
 
 decrypt "$file" "$work/open"
-for f in manifest.env SHA256SUMS postgres.dump gbrain-data.tar secrets.env config/settings.env config/sources.json; do
+for f in manifest.env SHA256SUMS postgres.dump gbrain-data.tar secrets.env config/settings.env config/sources.json \
+    config/agent-tools/market-collect; do
   [[ -f "$work/open/$f" ]] || die "the backup lacks $f"
 done
 grep -qx 'PAGES=12' "$work/open/manifest.env" && grep -qx 'CLIENTS=3' "$work/open/manifest.env" || die "the manifest lacks the counts"
@@ -164,7 +169,9 @@ rm -f "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key"
 rm -rf "$STUB_DIR/vol/kbbackup_gbrain-data"
 mkdir -p "$STUB_DIR/vol/kbbackup_gbrain-data" && printf 'newer state\n' > "$STUB_DIR/vol/kbbackup_gbrain-data/marker"
 before="$(find "$work/config/backups" -name '*.kbbackup' | wc -l | tr -d ' ')"
+rm -rf "$work/config/agent-tools"
 out="$(kb restore --yes "$file" 2>&1)" || die "restore failed: $out"
+[[ -x "$work/config/agent-tools/market-collect" ]] || die "the agent's tools were not restored where there were none: $out"
 [[ -f "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/page.md" && ! -e "$STUB_DIR/vol/kbbackup_gbrain-data/marker" ]] ||
   die "the brain's volume was not replaced"
 [[ "$(keychain anthropic-api-key)" == "$ANTHROPIC" ]] || die "a missing secret was not restored"

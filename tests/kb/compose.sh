@@ -20,6 +20,7 @@ render() {
     # What kb_compose_env derives: localhost unless a test says otherwise.
     export KATABRAIN_BRAIN_URL="${KATABRAIN_BRAIN_URL:-http://localhost:3999}"
     export KATABRAIN_BRAIN_RELAY_TARGET="${KATABRAIN_BRAIN_RELAY_TARGET-gbrain:3999}"
+    export KATABRAIN_AGENT_TOOLS_DIR="/tmp/kb config/agent-tools"
     local v
     for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT \
         SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET TUNNEL_TOKEN; do
@@ -128,5 +129,9 @@ if q '.services[].labels // {} | to_entries[] | .value' | grep -q placeholder-; 
   die "a secret value reached a label"
 fi
 ok "each service labels the digests of exactly the secrets it mounts"
+
+[[ "$(q '.services.agent.volumes[] | select(.target == "/opt/owner-tools") | "\(.type) \(.source) \(.read_only)"')" == "bind /tmp/kb config/agent-tools true" ]] ||
+  die "the agent's tools folder must be mounted read-only at /opt/owner-tools"
+ok "the agent's tools folder is mounted read-only"
 
 echo "all compose checks passed"

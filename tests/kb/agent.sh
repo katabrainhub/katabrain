@@ -150,6 +150,28 @@ grep -q 'reviewed up to def5678' <<<"$out" || die "the acceptance was not report
 rm -f "$STUB_DIR/review" "$STUB_DIR/accepted"
 ok "agent review shows the governed changes and records the reviewed head only on a yes"
 
+# --- tools ---------------------------------------------------------------------------------
+
+tools="$work/config/agent-tools"
+[[ -d "$tools" && "$(ls -ld "$tools" | cut -c1-10)" == "drwx------" ]] ||
+  die "kb up did not create the agent's tools folder, private"
+out="$(kb agent tools 2>&1)" || die "listing the tools failed: $out"
+grep -q 'none yet' <<<"$out" || die "an empty tools folder was not explained: $out"
+printf '#!/bin/sh\necho ok\n' > "$tools/market-collect"
+out="$(kb agent tools allow market-collect 2>&1)" && die "a program that is not executable was allowed: $out"
+grep -q 'chmod +x' <<<"$out" || die "the refusal did not say how to fix it: $out"
+chmod +x "$tools/market-collect"
+out="$(kb agent tools allow ../market-collect 2>&1)" && die "a path outside the folder was accepted: $out"
+out="$(kb agent tools allow nothing-here 2>&1)" && die "a missing program was allowed: $out"
+out="$(kb agent tools allow market-collect 2>&1)" || die "allowing a tool failed: $out"
+grep -qx '/opt/owner-tools/market-collect' "$STUB_DIR/allowlist" || die "the tool was not allowlisted at its read-only path"
+out="$(kb agent tools 2>&1)"
+grep -q 'market-collect  allowed' <<<"$out" || die "the list did not show the allowed tool: $out"
+out="$(kb agent tools deny market-collect 2>&1)" || die "denying the tool failed: $out"
+if grep -qx '/opt/owner-tools/market-collect' "$STUB_DIR/allowlist"; then die "deny left the tool allowlisted"; fi
+rm -f "$tools/market-collect" "$STUB_DIR/allowlist"
+ok "kb agent tools allows only executable programs in its folder, at their read-only path, and takes them back"
+
 # --- pair ---------------------------------------------------------------------------------
 
 printf 'ABC123\t4242\tTest User @tester\n' > "$STUB_DIR/pairing"
