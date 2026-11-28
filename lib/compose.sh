@@ -68,11 +68,16 @@ kb_compose_env() {
   # one directly.
   if kb_tunnel_on; then KATABRAIN_BRAIN_RELAY_TARGET=""; else KATABRAIN_BRAIN_RELAY_TARGET="gbrain:${KATABRAIN_PORT:-}"; fi
   export KATABRAIN_BRAIN_URL KATABRAIN_BRAIN_RELAY_TARGET
+  KATABRAIN_AGENT_TOOLS_DIR="$(kb_agent_tools_dir)"
+  export KATABRAIN_AGENT_TOOLS_DIR
   local key
   for key in "${KB_PIN_KEYS[@]}" "${KB_SETTING_KEYS[@]}"; do
     export "${key?}"
   done
 }
+
+# The folder of programs you write for the agent (./kb agent tools).
+kb_agent_tools_dir() { printf '%s' "${KATABRAIN_AGENT_TOOLS_DIR:-$KB_CONFIG_DIR/agent-tools}"; }
 
 # kb_compose <args>: no secrets. Enough for ps, logs, exec, stop and down.
 kb_compose() {

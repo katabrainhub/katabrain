@@ -127,6 +127,32 @@ while you are logged out.
   "allow always" for a command; [ADR 0001](adr/0001-agent-privileges.md)
   explains why, and the plan to change it.
 
+## Your own tools
+
+Some jobs want a program rather than a prompt: one that fetches files,
+holds an API key the model should not see, or does arithmetic a model gets
+wrong. Put it in the agent's tools folder on this machine and allow it:
+
+```sh
+./kb agent tools                       # the folder (~/Library/Application Support/KataBrain/<instance>/agent-tools on macOS) and what is in it
+cp market-collect "$(./kb agent tools | sed -n 's/.*from \(.*\) (read-only.*/\1/p')/"
+chmod +x .../agent-tools/market-collect
+./kb agent tools allow market-collect  # runs without an approval from now on
+./kb agent tools deny market-collect   # asks again
+```
+
+The agent sees the folder at `/opt/owner-tools`, **read-only**: it can run
+an allowed program, by its full path and alone (a pipe, redirect or env
+prefix asks again), but cannot change it, not even as root. That is what
+makes allowing it safe. An allowed program in the agent's own volume
+(`/data`) is one it could rewrite and then run anything through, so the
+self-check reports such an entry. `KATABRAIN_AGENT_TOOLS_DIR` in the settings
+moves the folder; backups carry it, and a restore puts it back where none is.
+
+A program reads what it needs at run time: the agent's provider keys are in
+`/data/.env` inside the container, and stay out of the conversation as long
+as the program does not print them.
+
 ## Commands
 
 `./kb openclaw <command>` runs OpenClaw's CLI inside the agent, against its

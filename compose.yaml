@@ -202,6 +202,11 @@ services:
       - default
     volumes:
       - agent-data:/data
+      # Programs you write for the agent, from a folder on this machine
+      # (./kb agent tools). Read-only: root in the container cannot change
+      # them, so one you allow runs without an approval and stays as you
+      # wrote it.
+      - ${KATABRAIN_AGENT_TOOLS_DIR:?run through ./kb}:/opt/owner-tools:ro
     ports:
       - "127.0.0.1:${KATABRAIN_AGENT_PORT:-3000}:3000"
     # OpenClaw 2026.10's gateway settles near 2 GB (its worker threads and the

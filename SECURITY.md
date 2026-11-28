@@ -20,7 +20,10 @@ projects; we will help route a report if you are unsure.
   start as root only to own their data folder, then drop to their own user,
   keeping just the five capabilities that takes. The agent runs as root (ADR
   0001) without the capabilities it never uses. None of them can gain
-  privileges through a setuid binary. A terminal's thin client runs read-only,
+  privileges through a setuid binary. Programs you write for the agent come
+  from a folder mounted read-only (`./kb agent tools`): even as root it can
+  run one you allowed but not change it, and the self-check reports an
+  allowed program in its own volume, which it could. A terminal's thin client runs read-only,
   with no capabilities at all.
 - **The agent cannot rewrite its own rules by design, and you would see if it
   did.** Every session loads `hooks/katabrain/GOVERNANCE.md`: the agent

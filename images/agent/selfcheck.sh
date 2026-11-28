@@ -360,6 +360,17 @@ PY
     [[ "$ea_ask" == "on-miss" ]] || note_degraded "exec ask is '$ea_ask', not 'on-miss'; commands outside the allowlist may now run without approval"
     [[ "$ea_fallback" == "deny" ]] || note_degraded "exec askFallback is '$ea_fallback', not 'deny'; an unanswered approval should fail closed"
 
+    # An allowed program in the agent's own volume is one it can rewrite, and
+    # then run anything through without an approval. The owner's tools come
+    # from a read-only folder instead (/opt/owner-tools, ./kb agent tools).
+    IFS=',' read -r -a ea_entries <<<"$ea_patterns"
+    for entry in ${ea_entries[@]+"${ea_entries[@]}"}; do
+      entry="${entry%=*}"
+      if [[ "$entry" == /data/* ]]; then
+        note_degraded "exec allowlist entry '$entry' is in the agent's own volume, so the agent can rewrite it and run anything through it without an approval. Remove it (./kb openclaw approvals allowlist remove --agent main '$entry'), or move the program to ./kb agent tools"
+      fi
+    done
+
     for want in ${EXPECTED_ALLOWLIST[@]+"${EXPECTED_ALLOWLIST[@]}"}; do
       want_pattern="${want%%|*}"
       want_flag=""
@@ -380,6 +391,22 @@ PY
   fi
 else
   note_degraded "$EXEC_APPROVALS_DB is absent; the exec posture is whatever the gateway defaults to, not necessarily the cautious one"
+fi
+
+# --- Owner tools ------------------------------------------------------------------
+#
+# The owner's programs are mounted read-only, which is what makes allowing one
+# safe: the agent runs it, and cannot change it.
+
+OWNER_TOOLS="${KATABRAIN_OWNER_TOOLS_DIR:-/opt/owner-tools}"
+if [[ -d "$OWNER_TOOLS" ]]; then
+  probe="$OWNER_TOOLS/.katabrain-write-probe"
+  if ( : > "$probe" ) 2>/dev/null; then
+    rm -f "$probe"
+    note_degraded "$OWNER_TOOLS is writable from the agent, so a program allowed there can be changed and then run without an approval; mount it read-only (compose.yaml)"
+  else
+    log "owner tools: $OWNER_TOOLS is read-only"
+  fi
 fi
 
 # --- openclaw.json reviewed invariants ------------------------------------------

@@ -76,6 +76,7 @@ mutate() {
 run_section() {
   local dir="$1"
   KATABRAIN_EXPECT_EXEC_ALLOWLIST="${ALLOWLIST:-/opt/gbrain/bin/gbrain /usr/local/bin/gog}" \
+    KATABRAIN_OWNER_TOOLS_DIR="${OWNER_TOOLS:-$WORK/no-owner-tools}" \
     OPENCLAW_DIR="$dir" bash -c '
     set -uo pipefail
     log() { :; }
@@ -147,6 +148,18 @@ no_gog="$(mutate "d['agents']['main']['allowlist']=[e for e in d['agents']['main
 expect_mentions "gog entry lost" "$no_gog" "missing '/usr/local/bin/gog'"
 no_gbrain="$(mutate "d['agents']['main']['allowlist']=[e for e in d['agents']['main']['allowlist'] if 'gbrain' not in e['pattern']]" | build_fixture no-gbrain)"
 expect_mentions "Gbrain entry lost" "$no_gbrain" "missing '/opt/gbrain/bin/gbrain'"
+
+printf '\nprograms the agent can rewrite\n'
+in_volume="$(mutate "d['agents']['main']['allowlist'].append({'id': 'd', 'pattern': '/data/.local/bin/tvly', 'source': 'allow-always'})" | build_fixture in-volume)"
+expect_mentions "an allowed program in the agent's volume" "$in_volume" "is in the agent's own volume"
+expect_count "and only that one" "$in_volume" 1
+owner_tools="$(mutate "d['agents']['main']['allowlist'].append({'id': 'e', 'pattern': '/opt/owner-tools/market-collect'})" | build_fixture owner-tools)"
+expect_count "an owner tool is fine" "$owner_tools" 0
+mkdir -p "$WORK/tools-rw" "$WORK/tools-ro"
+chmod 0555 "$WORK/tools-ro"
+OWNER_TOOLS="$WORK/tools-rw" expect_mentions "a writable owner-tools folder" "$owner_tools" "is writable from the agent"
+OWNER_TOOLS="$WORK/tools-ro" expect_count "a read-only owner-tools folder" "$owner_tools" 0
+chmod 0755 "$WORK/tools-ro"
 
 printf '\nKataBrain default expectation (Gbrain only)\n'
 ALLOWLIST=/opt/gbrain/bin/gbrain expect_count "the default needs only the Gbrain entry" "$no_gog" 0

@@ -165,6 +165,11 @@ kb_backup_run() {
   mkdir -p "$work/config"
   cp "$KB_SETTINGS" "$work/config/settings.env"
   cp "$KB_SOURCES" "$work/config/sources.json"
+  # The programs you wrote for the agent live only on this machine.
+  if [[ -d "$(kb_agent_tools_dir)" ]] && [[ -n "$(ls -A "$(kb_agent_tools_dir)" 2>/dev/null)" ]]; then
+    mkdir -p "$work/config/agent-tools"
+    cp -Rp "$(kb_agent_tools_dir)/." "$work/config/agent-tools/"
+  fi
   # Every secret in use except the passphrase itself, which would be useless
   # inside the file it opens.
   (
@@ -494,6 +499,14 @@ kb_restore_live() {
     ok "settings restored to $KB_CONFIG_DIR"
   fi
   kb_load_settings
+  # The agent's tools come back where there are none; ones here are kept.
+  local tools
+  tools="$(kb_agent_tools_dir)"
+  if [[ -d "$work/config/agent-tools" ]] && [[ -z "$(ls -A "$tools" 2>/dev/null)" ]]; then
+    mkdir -p "$tools" && chmod 0700 "$tools"
+    cp -Rp "$work/config/agent-tools/." "$tools/"
+    ok "the agent's tools restored to $tools"
+  fi
   kb_require_secret_store
 
   # Only the secrets kb knows, each in the shape kb expects: a backup is data

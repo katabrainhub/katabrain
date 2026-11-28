@@ -101,3 +101,14 @@ Open before adopting it:
   the recommended way to add tools.
 - When the non-root design lands, the self-check should assert the agent's
   user and that `/opt/gbrain/bin/gbrain` is not writable by it.
+
+## Addendum (v0.1.7): the owner's tools, read-only
+
+Root can write anywhere in the container except a read-only mount, and the
+agent has no `SYS_ADMIN` to remount one (verified: write, create, chmod and
+remount all refused). So the owner's programs come from a host folder
+mounted read-only at `/opt/owner-tools`, and `./kb agent tools allow` puts
+exactly those on the allowlist. An allowed tool there keeps the meaning of the
+approval without waiting for the non-root design. The self-check asserts the
+folder is read-only, and reports any allowlisted path under `/data`, which
+the agent could rewrite.
