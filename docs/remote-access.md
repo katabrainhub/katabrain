@@ -1,6 +1,7 @@
 # Remote access
 
-By default the brain answers on this machine only (`http://localhost:3131`).
+By default nothing is on the internet: the brain answers on this machine only
+(`http://localhost:3131`), and the agent reaches Telegram by polling.
 Remote access puts it on a hostname of yours, `https://brain.example.com`,
 through a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/):
 
@@ -86,3 +87,51 @@ answer for the hostname.
 This stops the tunnel, deletes its token, and moves the brain and its
 terminals back to `http://localhost:<port>`. Then delete the tunnel, its
 public hostname and the Access application in the Cloudflare dashboard.
+
+## Gmail push for the agent (optional)
+
+Nothing about the agent is on the internet by default, and nothing needs to
+be: Telegram reaches it by polling, a connection the agent opens itself. kb
+does not set up Gmail either. This section is for when you turn on AlphaClaw's
+Gmail watch yourself and want the agent to react to new mail as it arrives
+(without push, it still reads mail when you ask).
+
+Push needs exactly one inbound request. Google Pub/Sub POSTs each notification
+to `https://agent.example.com/gmail-pubsub?token=<push token>`; AlphaClaw
+checks the token and hands the message to a local process, which calls the
+agent's `/hooks/gmail` on localhost. Nothing else of the agent may be
+reachable: not its dashboard, its API or `/hooks`, which a password or a token
+would then be all that guards.
+
+It runs on the same tunnel, so remote access for the brain must be on first.
+Then, in the Cloudflare dashboard:
+
+1. **One path through the tunnel.** Under the tunnel's public hostnames (or
+   *Published application routes*), add `agent.example.com` with **path
+   `^/gmail-pubsub$`**, type **HTTP**, URL **`agent:3000`**. Every other path
+   gets the tunnel's 404.
+2. **Everything else blocked at the edge.** Security → WAF → Custom rules →
+   Create rule, action **Block**, expression:
+
+   ```
+   (http.host eq "agent.example.com" and not (http.request.method eq "POST"
+     and http.request.uri.path eq "/gmail-pubsub"
+     and any(http.request.uri.args.names[*] == "token")))
+   ```
+
+   Do not put an Access application on this hostname: Pub/Sub cannot log in.
+3. **The watch.** In the agent's dashboard (`./kb open agent`), General →
+   Google → 🔔 Gmail: turn it on, and create the Pub/Sub push subscription
+   with the endpoint AlphaClaw shows.
+
+Check from any machine:
+
+```sh
+A=agent.example.com
+curl -s -o /dev/null -w '%{http_code}\n' "https://$A/"                                  # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$A/gmail-pubsub"              # 403 (no token)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$A/gmail-pubsub?token=wrong"  # 401
+```
+
+The last one is AlphaClaw refusing the token: the path works. To turn push
+off, delete the WAF rule and the public hostname, and stop the watch.
