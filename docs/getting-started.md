@@ -36,7 +36,7 @@ your own brain.
 ## 1. Set up
 
 ```sh
-git -c advice.detachedHead=false clone --branch v0.2.2 https://github.com/katabrainhub/katabrain.git
+git -c advice.detachedHead=false clone --branch v0.2.3 https://github.com/katabrainhub/katabrain.git
 cd katabrain
 ./kb setup --brain-only
 ```
@@ -125,10 +125,12 @@ on the internet. Its first check asks for the keychain item: choose
 **Always Allow**.
 
 Reopen Claude Desktop. Chats and the Cowork sessions it runs on this Mac now
-have the brain's memory tools (`remember`, `recall`, `forget`, `correct` and
-a few more); `request_tools` brings in Gbrain's other tools for a session.
-Cowork sessions that run in Anthropic's cloud, and Claude on the web, cannot
-start a server on your Mac, so they don't get these tools.
+have the brain's everyday tools (Gbrain's starter set): `remember` and
+`recall`, `search` and `query`, and reading and writing pages (`get_page`,
+`put_page`, `edit_page`). Deleting pages and administering the brain stay
+with this machine (`./kb gbrain`). Cowork sessions that run in Anthropic's
+cloud, and Claude on the web, cannot start a server on your Mac, so they
+don't get these tools.
 
 `./kb client revoke claude-desktop` cuts it off and removes only kb's entry
 from the config.

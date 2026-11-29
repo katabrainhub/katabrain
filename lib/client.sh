@@ -203,12 +203,14 @@ kb_client_add_openclaw() {
 # Claude Desktop starts the local MCP servers in its config file when it
 # starts, and the Cowork sessions it runs on this Mac use them too. kb's entry
 # runs the thin client's stdio bridge: `gbrain serve` relays each tool call to
-# the brain with this client's own credential, opens no database, and lists
-# Gbrain's starter surface (the memory verbs; request_tools widens a session).
-# kb edits the file with the jq in the brain's image, knows its own entry by
-# the launcher's path, and never touches a server it did not add.
+# the brain with this client's own credential and opens no database. It lists
+# Gbrain's starter surface in full (memory, search, pages; no deletes or admin
+# operations): Claude Desktop reads the tool list once per session, so a tool
+# request_tools adds later never reaches it. kb edits the file with the jq in
+# the brain's image, knows its own entry by the launcher's path, and never
+# touches a server it did not add.
 
-KB_DESKTOP_SERVE=(serve --surface starter --advertise verbs)
+KB_DESKTOP_SERVE=(serve --surface starter)
 
 kb_client_add_desktop() {
   local name="$1" force="$2" config current owner
@@ -318,12 +320,28 @@ kb_desktop_command() {
   kb_jq -r --arg k "$(kb_desktop_server_name)" '.mcpServers[$k].command // empty' <"$config" 2>/dev/null
 }
 
+# The entry's arguments, as JSON.
+kb_desktop_args_json() {
+  local args="" arg
+  for arg in "${KB_DESKTOP_SERVE[@]}"; do args+="${args:+,}\"$arg\""; done
+  printf '[%s]' "$args"
+}
+
+# kb_desktop_current <launcher>: kb's entry runs this launcher with this
+# release's arguments.
+kb_desktop_current() {
+  local config
+  config="$(kb_desktop_config)" || return 1
+  [[ -f "$config" ]] || return 1
+  kb_jq -e --arg k "$(kb_desktop_server_name)" --arg cmd "$1" --argjson args "$(kb_desktop_args_json)" \
+    '.mcpServers[$k] == {command: $cmd, args: $args}' <"$config" >/dev/null 2>&1
+}
+
 # kb_desktop_write <launcher|"">: points kb's server at the launcher, or removes
 # it. The file as it was is kept beside it.
 kb_desktop_write() {
-  local launcher="$1" config tmp filter args="" arg
+  local launcher="$1" config tmp filter
   config="$(kb_desktop_config)" || return 1
-  for arg in "${KB_DESKTOP_SERVE[@]}"; do args+="${args:+,}\"$arg\""; done
   if [[ -n "$launcher" ]]; then
     filter='.mcpServers = ((.mcpServers // {}) + {($k): {command: $cmd, args: $args}})'
   else
@@ -332,7 +350,7 @@ kb_desktop_write() {
   mkdir -p "$(dirname "$config")"
   tmp="$(mktemp "$config.XXXXXX")"
   if ! { if [[ -f "$config" ]]; then cat "$config"; else printf '{}'; fi; } |
-      kb_jq --arg k "$(kb_desktop_server_name)" --arg cmd "$launcher" --argjson args "[$args]" "$filter" >"$tmp" ||
+      kb_jq --arg k "$(kb_desktop_server_name)" --arg cmd "$launcher" --argjson args "$(kb_desktop_args_json)" "$filter" >"$tmp" ||
       [[ ! -s "$tmp" ]]; then
     rm -f "$tmp"
     die "could not update $config; is it valid JSON?"
@@ -341,22 +359,23 @@ kb_desktop_write() {
   mv "$tmp" "$config"
 }
 
-# kb_desktop_ensure <name> <launcher>: the entry exists and runs this launcher.
+# kb_desktop_ensure <name> <launcher>: the entry exists and runs this launcher
+# with this release's arguments.
 kb_desktop_ensure() {
   local name="$1" launcher="$2" current
   if ! current="$(kb_desktop_command)"; then
     warn "$name: could not read Claude Desktop's config as JSON; fix it, then run ./kb client refresh"
     return 0
   fi
-  if [[ "$current" == "$launcher" ]]; then
+  if [[ "$current" == "$launcher" ]] && kb_desktop_current "$launcher"; then
     ok "$name: launcher refreshed; Claude Desktop runs it as \"$(kb_desktop_server_name)\""
   elif [[ -n "$current" && "$current" != "$KB_CLIENTS_DIR/"* ]]; then
     warn "$name: Claude Desktop's \"$(kb_desktop_server_name)\" server is not kb's; left alone"
   elif kb_desktop_running; then
-    warn "$name: Claude Desktop's config lacks its entry; quit Claude Desktop, then run ./kb client refresh"
+    warn "$name: its Claude Desktop entry is missing or out of date; quit Claude Desktop, then run ./kb client refresh"
   else
     kb_desktop_write "$launcher"
-    ok "$name: launcher refreshed, and put back in Claude Desktop's config"
+    ok "$name: launcher refreshed, and its Claude Desktop entry written"
   fi
 }
 
