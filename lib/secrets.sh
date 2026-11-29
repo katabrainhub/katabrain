@@ -481,7 +481,7 @@ kb_rotate_secret() {
   local name="$1" value
   case "$name" in
     postgres-password)
-      die "the database password cannot be rotated yet: Postgres keeps the old one in its data volume (milestone 6)"
+      die "the database password cannot be rotated: Postgres keeps the old one in its data volume"
       ;;
     admin-token|gateway-token|webhook-token)
       value="$(secret_generate "$name")"
@@ -490,7 +490,7 @@ kb_rotate_secret() {
       die "the agent's dashboard password is set when the agent is first onboarded; it cannot be rotated from kb yet"
       ;;
     agent-client-secret)
-      die "to replace the agent's brain credential, revoke and re-register it: ./kb agent reconnect (milestone 6)"
+      die "the agent's brain credential cannot be rotated from kb: it is registered once, when the agent is first set up"
       ;;
     backup-passphrase)
       die "backups already written need the current passphrase, so it is not rotated; ./kb backup key prints it"

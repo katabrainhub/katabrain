@@ -5,10 +5,8 @@ on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphacla
 / OpenClaw agent you talk to over Telegram, and terminal clients (Claude Code,
 Codex, Copilot CLI) that capture to and recall from the same brain.
 
-> **Status: work in progress.** This repository is being extracted from a
-> deployment that runs in production on one Mac mini. The brain, the Telegram
-> agent and the Claude Code, Codex and Copilot CLI clients work today on macOS
-> and Linux. See [ROADMAP.md](ROADMAP.md).
+> **Status: before 1.0.** The brain, the Telegram agent and the Claude Code,
+> Codex and Copilot CLI clients work on macOS and Linux.
 
 ## Quickstart (macOS or Linux: the brain and your terminals)
 
@@ -71,7 +69,6 @@ with the dashboard behind Cloudflare Access.
 | `integrations/openclaw/` | Adding the brain to an existing OpenClaw or AlphaClaw |
 | `clients/katabrain-memory/` | The terminal skill, its launcher and thin-client probes |
 | `docs/` | Getting started, and how things work |
-| `ROADMAP.md` | Plan, milestones and open questions |
 
 ## License
 

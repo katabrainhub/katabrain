@@ -40,6 +40,16 @@ as_agent() {
   fi
 }
 
+# exec_as_agent <command...>: the same, in place of this process, so no root
+# process stays behind waiting for it.
+exec_as_agent() {
+  if [[ "$EUID" -eq 0 ]] && id -u "$AGENT_USER" >/dev/null 2>&1; then
+    export HOME="$AGENT_HOME"
+    exec setpriv --reuid="$AGENT_USER" --regid="$AGENT_USER" --init-groups --inh-caps=-all -- "$@"
+  fi
+  exec "$@"
+}
+
 log() {
   printf '[katabrain-entrypoint] %s\n' "$*"
 }
@@ -62,7 +72,7 @@ katabrain_load_secrets || exit 64
 if [[ -n "${KATABRAIN_BRAIN_RELAY:-}" ]]; then
   log "starting the brain relay to $KATABRAIN_BRAIN_RELAY"
   # The loop that restarts it runs as the agent too: nothing here needs root.
-  as_agent bash -c 'while :; do node "$1"; sleep 2; done' brain-relay \
+  exec_as_agent bash -c 'while :; do node "$1"; sleep 2; done' brain-relay \
     "${KATABRAIN_RELAY_JS:-/usr/local/lib/katabrain/brain-relay.js}" &
 fi
 
@@ -192,8 +202,4 @@ if [[ -x "$SELFCHECK" ]]; then
 fi
 
 log "starting as $AGENT_USER: $*"
-if [[ "$EUID" -eq 0 ]] && id -u "$AGENT_USER" >/dev/null 2>&1; then
-  export HOME="$AGENT_HOME"
-  exec setpriv --reuid="$AGENT_USER" --regid="$AGENT_USER" --init-groups --inh-caps=-all -- "$@"
-fi
-exec "$@"
+exec_as_agent "$@"

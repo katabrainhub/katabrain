@@ -16,7 +16,7 @@
 # and the next ./kb up recreates that service.
 #
 # Data lives in named volumes inside Docker's own disk; `./kb down` keeps them.
-# Backups arrive in milestone 6.
+# `./kb backup` copies them (docs/backups.md).
 #
 # Every container and volume carries the io.katabrain.kb label: kb refuses to
 # reuse a project of the same name that lacks it, since Compose would quietly
