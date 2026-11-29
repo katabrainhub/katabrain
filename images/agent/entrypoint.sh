@@ -61,12 +61,9 @@ katabrain_load_secrets || exit 64
 # the Compose network. It is restarted if it exits, and tini reaps it.
 if [[ -n "${KATABRAIN_BRAIN_RELAY:-}" ]]; then
   log "starting the brain relay to $KATABRAIN_BRAIN_RELAY"
-  (
-    while :; do
-      as_agent node "${KATABRAIN_RELAY_JS:-/usr/local/lib/katabrain/brain-relay.js}"
-      sleep 2
-    done
-  ) &
+  # The loop that restarts it runs as the agent too: nothing here needs root.
+  as_agent bash -c 'while :; do node "$1"; sleep 2; done' brain-relay \
+    "${KATABRAIN_RELAY_JS:-/usr/local/lib/katabrain/brain-relay.js}" &
 fi
 
 # --- Hand /data to the agent user ----------------------------------------------
