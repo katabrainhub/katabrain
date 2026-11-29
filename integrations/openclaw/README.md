@@ -129,7 +129,8 @@ your terminals (`./kb client add claude-code`) see it too.
 The relay is for a brain on the same Docker host. A brain elsewhere must be
 reached over HTTPS (Gbrain refuses a plain-HTTP issuer that is not
 localhost); then set the two URLs to `https://…` and leave
-`KATABRAIN_BRAIN_RELAY` unset. The tunnel add-on (milestone 6) provides that.
+`KATABRAIN_BRAIN_RELAY` unset. `./kb tunnel setup` provides that
+([remote access](../../docs/remote-access.md)).
 
 ## Removing it
 

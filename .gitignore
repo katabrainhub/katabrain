@@ -9,3 +9,6 @@ secrets/
 node_modules/
 .DS_Store
 *.log
+
+# The maintainer's own roadmap, kept out of the repository.
+_ROADMAP.md

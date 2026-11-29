@@ -36,7 +36,7 @@ your own brain.
 ## 1. Set up
 
 ```sh
-git -c advice.detachedHead=false clone --branch v0.2.0 https://github.com/katabrainhub/katabrain.git
+git -c advice.detachedHead=false clone --branch v0.2.1 https://github.com/katabrainhub/katabrain.git
 cd katabrain
 ./kb setup --brain-only
 ```
@@ -69,9 +69,8 @@ knowledge repository, and turns on **managed persistence**: from then on every
 page the brain writes is committed and pushed to your repository. Later runs
 take seconds.
 
-It ends with a self-check. Right after the first start, a warning that doctor
-did not complete is expected: autopilot's first sync is still running. Give it
-a few minutes; `./kb status` shows the brain catching up.
+It ends with a self-check. On a first start it waits, up to three minutes, for
+the brain's first maintenance pass; `./kb status` shows the same check later.
 
 ## 3. Connect your terminals
 

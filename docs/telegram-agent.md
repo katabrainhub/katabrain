@@ -188,10 +188,11 @@ $0.02 per reply in a running exchange, and about $0.15 for the first one
 after a pause, more as the conversation grows. Two OpenClaw defaults make it
 grow without you: kb sets both, unless you set them yourself.
 
-- **The heartbeat is off.** By default OpenClaw runs a turn every 30 minutes
-  in the main conversation, which resent all of it with the cache expired
-  each time: about $14 a day with nothing for it to do. To have the agent
-  check on things by itself, give it a `HEARTBEAT.md` and keep each run small:
+- **The heartbeat is off.** OpenClaw's default runs a turn every 30 minutes in
+  the main conversation, and each one resends all of it after the cache has
+  expired: about $14 a day on Sonnet, with nothing for it to do. To have the
+  agent check on things by itself, give it a `HEARTBEAT.md` and keep each run
+  small:
 
   ```sh
   ./kb openclaw config set agents.defaults.heartbeat \
