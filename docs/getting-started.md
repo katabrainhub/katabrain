@@ -36,7 +36,7 @@ your own brain.
 ## 1. Set up
 
 ```sh
-git clone --branch v0.1.7 https://github.com/katabrainhub/katabrain.git
+git -c advice.detachedHead=false clone --branch v0.1.8 https://github.com/katabrainhub/katabrain.git
 cd katabrain
 ./kb setup --brain-only
 ```
@@ -122,6 +122,7 @@ copy of the skill, so its captures carry that terminal's credential.
 | `./kb tunnel setup` | remote access on your own hostname, through a Cloudflare Tunnel ([remote access](remote-access.md)) |
 | `./kb secrets` | which secrets are stored (never their values) |
 | `./kb secrets rotate openai-api-key` | replace a key, then `./kb up` |
+| `./kb uninstall` | remove this brain from the machine; your GitHub repository and backups stay |
 | `./kb down` / `./kb up` | stop and start; your data stays |
 | `./kb gbrain <command>` | Gbrain's own CLI inside the brain, e.g. `./kb gbrain sources list` |
 | `./kb openclaw <command>` | OpenClaw's CLI inside the agent, e.g. `./kb openclaw status` |

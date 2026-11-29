@@ -300,4 +300,30 @@ out="$(kb openclaw status 2>&1)" && die "kb openclaw ran on a brain without an a
 grep -q 'has no agent' <<<"$out" || die "kb openclaw did not explain: $out"
 ok "kb gbrain runs Gbrain's CLI in the brain; kb openclaw needs an agent"
 
+# --- uninstall ------------------------------------------------------------------------------
+
+(( $(find "$work/skills" -name .katabrain | wc -l) > 0 )) || die "the uninstall test needs a skill kb installed"
+mkdir -p "$work/config/backups" "$work/config/agent-tools" "$work/home"
+printf 'a backup\n' > "$work/config/backups/katabrain-kbtest-20260101T000000Z.kbbackup"
+printf '#!/bin/sh\n' > "$work/config/agent-tools/my-tool"
+printf 'passphrase-TESTONLY' > "$STUB_DIR/keychain/com.katabrain.kbtest__backup-passphrase"
+out="$(printf 'wrong\n' | HOME="$work/home" kb uninstall 2>&1)" && die "uninstall went ahead without the instance name: $out"
+[[ -f "$work/config/settings.env" ]] || die "a refused uninstall removed the settings"
+: > "$STUB_DIR/argv.log"
+out="$(printf 'kbtest\n' | HOME="$work/home" kb uninstall 2>&1)" || die "uninstall failed: $out"
+grep -q 'compose .*down --volumes --remove-orphans' "$STUB_DIR/argv.log" || die "the containers and volumes were not removed"
+# Every client kb has a record of goes; the fixture above was only put in the
+# keychain, so kb never knew its name (a store cannot be listed).
+left=""
+for f in "$STUB_DIR"/keychain/com.katabrain.kbtest*; do
+  [[ -e "$f" && "$f" != *.clients__fixture ]] && left+="${f##*/}"
+done
+[[ "$left" == "com.katabrain.kbtest__backup-passphrase" ]] || die "secrets left other than the passphrase for the kept backups: $left"
+[[ "$(find "$work/skills" -name .katabrain | wc -l | tr -d ' ')" == 0 ]] || die "a skill kb installed was left"
+[[ ! -e "$work/config/settings.env" && ! -e "$work/config/clients" ]] || die "the settings were left"
+[[ -f "$work/config/backups/katabrain-kbtest-20260101T000000Z.kbbackup" && -f "$work/config/agent-tools/my-tool" ]] ||
+  die "uninstall removed the backups or the agent's tools"
+grep -q 'backup passphrase stays' <<<"$out" || die "keeping the passphrase was not explained: $out"
+ok "uninstall asks for the instance's name, then removes its volumes, secrets, skills and settings, keeping backups and tools"
+
 echo "all kb checks passed"

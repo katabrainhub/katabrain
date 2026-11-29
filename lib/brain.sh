@@ -34,12 +34,24 @@ kb_cmd_up() {
   kb_restamp_restored
 
   step "Self-check"
-  local rc=0
-  kb_compose exec -T gbrain gbrain-selfcheck 2>&1 | sed 's/^/  /' || rc=$?
+  # Right after a first start Gbrain's doctor has not completed yet: autopilot's
+  # first pass, a minute or two later, lets it. That alone is waited for, so a
+  # new install does not end on a warning that resolves itself.
+  local rc out tries=0 wait="${KATABRAIN_SELFCHECK_WAIT_SECONDS:-15}"
+  while :; do
+    rc=0
+    out="$(kb_compose exec -T gbrain gbrain-selfcheck 2>&1)" || rc=$?
+    if (( rc != 0 && tries < 12 )) && grep -q 'gbrain doctor did not complete' <<<"$out" &&
+        ! grep 'DEGRADED:' <<<"$out" | grep -vqE 'gbrain doctor did not complete|condition\(s\) above need attention'; then
+      (( tries++ == 0 )) && say "  waiting for the brain's first maintenance pass (up to three minutes)"
+      sleep "$wait"
+      continue
+    fi
+    break
+  done
+  printf '%s\n' "$out" | sed 's/^/  /'
   if (( rc != 0 )); then
-    warn "the self-check reported something above. Right after the first start this is"
-    warn "usually doctor waiting for the first sync, which autopilot runs within minutes;"
-    warn "./kb status shows it again."
+    warn "the self-check reported something above; ./kb status shows it again."
   fi
 
   if kb_tunnel_on; then
@@ -105,6 +117,73 @@ kb_activate_persistence() {
   kb_compose_secrets up --detach --wait --wait-timeout 600 gbrain >/dev/null ||
     die "the brain did not come back after activation; ./kb compose logs gbrain"
   ok "managed persistence active: captures are committed and pushed to $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO")"
+}
+
+# ./kb uninstall [--yes]: removes this instance from this machine. What it
+# keeps is what you would want afterwards: the knowledge repository on GitHub,
+# the backups, the programs you wrote for the agent, and the backup passphrase
+# while any backup remains (without it they cannot be opened).
+kb_cmd_uninstall() {
+  local yes=0
+  case "${1:-}" in "") ;; --yes) yes=1 ;; *) die "usage: ./kb uninstall [--yes]" ;; esac
+  kb_brain_prepare
+  kb_require_secret_store
+  kb_guard_foreign_project
+
+  local backups tools
+  backups="$(kb_backup_dir)" tools="$(kb_agent_tools_dir)"
+  warn "this removes \"$KB_INSTANCE\" from this machine: its containers and volumes (the brain's"
+  warn "database and checkout, and the agent), its scheduled jobs, the skills kb installed, its"
+  warn "secrets in $(kb_secret_store_name), and its settings."
+  say "  It keeps $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO") on GitHub (every page is there)."
+  [[ -n "$(ls -A "$backups" 2>/dev/null)" ]] && say "  It keeps the backups in $backups."
+  [[ -n "$(ls -A "$tools" 2>/dev/null)" ]] && say "  It keeps the agent's tools in $tools."
+  if (( ! yes )); then
+    [[ "$(ask "Type the instance name, $KB_INSTANCE, to remove it")" == "$KB_INSTANCE" ]] || die "nothing removed"
+  fi
+
+  step "Stopping and removing the containers and volumes"
+  KATABRAIN_AGENT=yes KB_WITH_TUNNEL=1 kb_compose down --volumes --remove-orphans >/dev/null 2>&1 ||
+    die "Docker could not remove the containers; nothing else was removed"
+  ok "containers and volumes removed"
+
+  local job
+  for job in backup notify-alerts notify-summary update; do kb_schedule_remove "$job"; done
+  ok "scheduled jobs removed"
+
+  local name skill
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    skill="$(kb_client_env "$name" KATABRAIN_SKILL_DIR || true)"
+    if [[ -n "$skill" && -f "$skill/.katabrain" ]] && grep -qx "client=$name instance=$KB_INSTANCE" "$skill/.katabrain"; then
+      rm -rf "$skill"
+      ok "skill removed from $skill"
+    fi
+    store_delete "$KB_CLIENT_KEYCHAIN_SERVICE" "$name" || true
+  done < <(kb_client_names)
+
+  local kept_passphrase=0
+  while IFS= read -r name; do
+    if [[ "$name" == backup-passphrase ]] && [[ -n "$(ls -A "$backups" 2>/dev/null)" ]]; then
+      kept_passphrase=1
+      continue
+    fi
+    store_delete "$KB_KEYCHAIN_SERVICE" "$name" || true
+  done < <(secret_names)
+  ok "secrets removed from $(kb_secret_store_name)"
+  (( kept_passphrase )) && say "  The backup passphrase stays, for the backups that remain: ./kb backup key prints it."
+
+  # The settings and kb's state; the backups and the tools stay where they are.
+  local entry
+  for entry in "$KB_CONFIG_DIR"/* "$KB_CONFIG_DIR"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    [[ "$entry" == "$backups" || "$entry" == "$tools" ]] && continue
+    rm -rf "$entry"
+  done
+  rmdir "$KB_CONFIG_DIR" 2>/dev/null || true
+  ok "settings removed"
+  say "  Left for you: the GitHub tokens kb used (revoke them on GitHub), and the images"
+  say "  Docker built (docker image prune removes unused ones)."
 }
 
 kb_cmd_down() {

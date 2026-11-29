@@ -82,6 +82,15 @@ Each milestone is done when a fresh macOS user account (and, from milestone 3,
 a Linux VM) reaches a first capture by following only the README, in under 20
 minutes.
 
+Status: milestones 1 to 6 shipped in v0.1.0, and milestone 7 was reached on
+2026-11-23, when the original deployment moved onto a fresh install of this
+repository. The fresh-account test passed on macOS on 2026-11-28: a fresh
+clone and a separate instance on the production Mac mini, the owner running
+setup from the docs alone. Setup took 8 minutes, `kb up` 41 seconds with
+images already built (CI builds them in about 4), and the first capture
+seconds, so about 13 minutes in all. Its findings shipped in v0.1.8. A Linux
+VM remains.
+
 1. **Skeleton.** License, CI (lint, secret scan), `versions.env`, both images
    ported with their probes passing.
 2. **Brain-only quickstart and the Claude Code client.** `kb setup --brain-only`,
@@ -137,6 +146,55 @@ The agent image takes its thin client from the client layer, as
 `integrations/openclaw` tells any AlphaClaw to: one Gbrain build, tested once,
 for the agent and every OpenClaw that adds the brain.
 
+## Releases since v0.1.0
+
+Each came from running the previous one in production:
+
+- **v0.1.1** security review fixes: governance rules loaded every session,
+  narrower container privileges, validated secret names, the OpenAI key checked
+  by a real embedding.
+- **v0.1.2** `restore --test` on real backups, `kb notify test`.
+- **v0.1.3** updates survive the backup's pause; the working-memory section of
+  the contract reaches existing agents; `./kb gbrain` and `./kb openclaw`;
+  Anthropic credit checked at setup.
+- **v0.1.4** restores re-stamp the brain's checkout; rotated secrets reach their
+  services; `./kb agent review`; the agent's memory limit and alert.
+- **v0.1.5** backups go through a container, so launchd jobs reach an external
+  drive on macOS; a failed backup is an alert.
+- **v0.1.6** a cheaper agent: the heartbeat off and a conversation reset after
+  4 idle hours by default, model spend in the summary and an alert past a
+  daily limit, safe stream filters without approvals.
+- **v0.1.7** programs you write for the agent, mounted read-only
+  (`./kb agent tools`).
+- **v0.1.8** from the fresh-account test: `./kb uninstall`, a first `kb up`
+  that waits out the brain's first maintenance pass, quieter activation.
+
+## Toward v1.0
+
+In this order:
+
+1. **The fresh-account test.** Done on macOS (above). The same on a Linux VM.
+2. **The agent runs as non-root (v0.2).** The design in
+   [ADR 0001](docs/adr/0001-agent-privileges.md): a root entrypoint does the
+   root-only work, then drops to an `agent` user, so nothing in the image is
+   writable by the agent and OpenClaw can offer "allow always". Existing agent
+   volumes are handed over once, exercised by `kb update` and its rollback.
+3. **A refresh of the pins.** Gbrain, AlphaClaw and OpenClaw move together,
+   with the update rehearsed against a copy of a real database.
+4. **Public.** A last pass over the history and the docs, then the repository
+   and its client image become public.
+
+Later, as they earn it:
+
+- Plugin installs through an approval, like commands: today the agent's
+  plugin tool installs without one.
+- A smaller standing prompt for the agent: OpenClaw's own instructions, tools
+  and skills are about 55,000 tokens of every model call; switching off what a
+  deployment does not use lowers every reply's cost.
+- Signed release tags (deferred in the security review).
+- Gbrain's copy of the API keys and database URL in its config file on the
+  brain's volume (documented in SECURITY.md; the environment wins at runtime).
+
 After v1: `kb up --demo` with a sample brain; an Obsidian view of a separate,
 read-only clone of the knowledge repo; the Google Workspace (gog) add-on.
 
@@ -170,6 +228,9 @@ read-only clone of the knowledge repo; the Google Workspace (gog) add-on.
   launcher cannot tell which tool called it: with Claude Code or Codex set up
   too, Copilot may use their copy and credential. Each copy still dies with
   its own client's revocation.
-- Whether Gbrain can run with a knowledge repository that never leaves the
-  machine (no GitHub).
-- Whether CI can exercise a capture without a paid embedding key.
+- ~~Whether Gbrain can run with a knowledge repository that never leaves the
+  machine (no GitHub).~~ Not pursued: a private GitHub repository is the
+  model, and it is also the backup and the way out.
+- ~~Whether CI can exercise a capture without a paid embedding key.~~ Out of
+  scope: it would need a local embedding model. CI tests everything up to the
+  provider call with stubs; a real capture is exercised by `kb up` itself.

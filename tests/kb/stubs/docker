@@ -184,6 +184,13 @@ case "${1:-}" in
         echo "[gbrain-restamp] every checkout matches its stamp"
         ;;
       *"gbrain-selfcheck"*)
+        # $STUB_DIR/doctor-pending: how many more checks find doctor not done yet.
+        if [[ -f "$STUB_DIR/doctor-pending" ]] && (( $(cat "$STUB_DIR/doctor-pending") > 0 )); then
+          echo $(( $(cat "$STUB_DIR/doctor-pending") - 1 )) > "$STUB_DIR/doctor-pending"
+          echo "[gbrain-selfcheck] DEGRADED: gbrain doctor did not complete; the worker may be wedged, or the database unreachable"
+          echo "[gbrain-selfcheck] DEGRADED: 1 condition(s) above need attention"
+          exit 1
+        fi
         if [[ -f "$STUB_DIR/relocated" ]]; then
           echo "[gbrain-selfcheck] DEGRADED: source default: its checkout was re-created (a restore?) and managed persistence refuses it until it is re-stamped; run ./kb doctor --fix"
         elif [[ -f "$STUB_DIR/brain-selfcheck" ]]; then cat "$STUB_DIR/brain-selfcheck"; else echo "[gbrain-selfcheck] OK: stub"; fi
