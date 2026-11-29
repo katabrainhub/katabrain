@@ -134,6 +134,18 @@ out="$(kb up 2>&1)" || die "kb up after a rotation failed: $out"
 [[ "$(rev GATEWAY_TOKEN)" == "$before_gateway" ]] || die "an unrotated secret's digest changed"
 ok "a rotated secret changes the digest in its services' labels, so kb up recreates them"
 
+# A first start: Gbrain's doctor completes a minute or two later.
+echo 2 > "$STUB_DIR/doctor-pending"
+out="$(KATABRAIN_SELFCHECK_WAIT_SECONDS=0 kb up 2>&1)" || die "kb up failed while doctor caught up: $out"
+grep -q "waiting for the brain's first maintenance pass" <<<"$out" && grep -q 'OK: stub' <<<"$out" ||
+  die "kb up did not wait for the first doctor pass: $out"
+if grep -q 'the self-check reported something' <<<"$out"; then die "kb up warned about a first start that resolved: $out"; fi
+printf '[gbrain-selfcheck] DEGRADED: 2 commit(s) not pushed\n' > "$STUB_DIR/brain-selfcheck"
+out="$(KATABRAIN_SELFCHECK_WAIT_SECONDS=0 kb up 2>&1)" || die "kb up failed: $out"
+if grep -q 'waiting for the brain' <<<"$out"; then die "kb up waited on a finding that is not the first doctor pass: $out"; fi
+rm -f "$STUB_DIR/brain-selfcheck" "$STUB_DIR/doctor-pending"
+ok "kb up waits out the first doctor pass, and reports any other finding at once"
+
 # --- review -------------------------------------------------------------------------------
 
 out="$(kb agent review 2>&1)" || die "review with nothing to review failed: $out"

@@ -55,6 +55,7 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb secrets [list]           which secrets are stored (never their values)
   ./kb secrets rotate <name>    replace one, then ./kb up
   ./kb down                     stop everything; your data stays
+  ./kb uninstall                remove this instance from this machine (keeps GitHub and backups)
   ./kb gbrain <args>            Gbrain's CLI in the brain (e.g. ./kb gbrain sources list)
   ./kb openclaw <args>          OpenClaw's CLI in the agent, with its gateway token
   ./kb agent token              the gateway's token, for its dashboard (| pbcopy)
@@ -74,6 +75,7 @@ main() {
     setup) kb_cmd_setup "$@" ;;
     up) kb_cmd_up "$@" ;;
     down) kb_cmd_down "$@" ;;
+    uninstall) kb_cmd_uninstall "$@" ;;
     status) kb_cmd_status "$@" ;;
     open) kb_cmd_open "$@" ;;
     client) kb_cmd_client "$@" ;;

@@ -94,12 +94,15 @@ for i in "${!SOURCE_IDS[@]}"; do
   # Durability rewrites the managed block in the checkout's AGENTS.md; publish
   # it so the repository and the brain agree.
   if [[ -n "$(git -C "${SOURCE_PATHS[$i]}" status --porcelain -- AGENTS.md)" ]]; then
-    log "source $s_id: committing the durability rules in AGENTS.md"
+    # Gbrain commits, then says it did not push (a managed checkout publishes
+    # through its owner), then pushes: only a failure needs its words.
     (
       cd "${SOURCE_PATHS[$i]}"
-      gbrain git commit-push -m "chore(gbrain): managed-persistence durability rules" -- AGENTS.md
-      gbrain git commit-push --push-only --keep-checkout
-    )
+      out="$(gbrain git commit-push -m "chore(gbrain): managed-persistence durability rules" -- AGENTS.md 2>&1)" ||
+        { printf '%s\n' "$out" >&2; exit 1; }
+      out="$(gbrain git commit-push --push-only --keep-checkout 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+    ) || fail "source $s_id: the durability rules in AGENTS.md could not be committed and pushed"
+    log "source $s_id: durability rules committed to AGENTS.md and pushed"
   fi
 done
 

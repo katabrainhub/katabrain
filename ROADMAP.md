@@ -84,8 +84,12 @@ minutes.
 
 Status: milestones 1 to 6 shipped in v0.1.0, and milestone 7 was reached on
 2026-11-23, when the original deployment moved onto a fresh install of this
-repository. The fresh-account test that closes them has not been run yet: it
-is the first step toward v1.0 below.
+repository. The fresh-account test passed on macOS on 2026-11-28: a fresh
+clone and a separate instance on the production Mac mini, the owner running
+setup from the docs alone. Setup took 8 minutes, `kb up` 41 seconds with
+images already built (CI builds them in about 4), and the first capture
+seconds, so about 13 minutes in all. Its findings shipped in v0.1.8. A Linux
+VM remains.
 
 1. **Skeleton.** License, CI (lint, secret scan), `versions.env`, both images
    ported with their probes passing.
@@ -162,14 +166,14 @@ Each came from running the previous one in production:
   daily limit, safe stream filters without approvals.
 - **v0.1.7** programs you write for the agent, mounted read-only
   (`./kb agent tools`).
+- **v0.1.8** from the fresh-account test: `./kb uninstall`, a first `kb up`
+  that waits out the brain's first maintenance pass, quieter activation.
 
 ## Toward v1.0
 
 In this order:
 
-1. **The fresh-account test.** A new macOS user account follows only the
-   README to a first capture, and the friction it finds is fixed. Then the
-   same on a Linux VM.
+1. **The fresh-account test.** Done on macOS (above). The same on a Linux VM.
 2. **The agent runs as non-root (v0.2).** The design in
    [ADR 0001](docs/adr/0001-agent-privileges.md): a root entrypoint does the
    root-only work, then drops to an `agent` user, so nothing in the image is
