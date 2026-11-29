@@ -17,6 +17,9 @@
 # Doctor: containers run this checkout's pinned images and versions unless
 # $STUB_DIR/status.<container>, health.<container>, image.<container> or
 # agent-versions say otherwise.
+#
+# Claude Desktop: `run --entrypoint jq <image>` is this machine's jq, and the
+# thin client's stdio bridge (`serve --surface starter`) answers one initialize.
 
 set -Eeuo pipefail
 
@@ -111,6 +114,17 @@ case "${1:-}" in
       cd "$host" && exec sh -c "${script/cd \/d && /}" sh ${args[@]+"${args[@]}"}
     fi
     case "$*" in
+      *"--entrypoint jq "*)
+        while [[ "$1" != --entrypoint ]]; do shift; done
+        shift 3
+        exec jq "$@"
+        ;;
+      *" serve --surface starter --advertise verbs")
+        read -r _ || true
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"gbrain"}}}'
+        cat >/dev/null
+        exit 0
+        ;;
       *"--entrypoint tar"*" -cf - ."*) tar -C "$STUB_DIR/vol/$(vol_of "$@")" -cf - . ; exit $? ;;  # GNU-only flags ignored
       *"--entrypoint tar"*" -xpf -"*) mkdir -p "$STUB_DIR/vol/$(vol_of "$@")"; tar -C "$STUB_DIR/vol/$(vol_of "$@")" -xpf - ; exit $? ;;
       *"init --mcp-only"*) echo '{"status":"success","mode":"thin-client","oauth_secret_in_config":false}' ;;

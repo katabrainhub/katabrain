@@ -34,6 +34,8 @@ kb() {
     KATABRAIN_CLAUDE_SKILLS_DIR="$work/skills/claude" \
     KATABRAIN_CODEX_SKILLS_DIR="$work/skills/agents" \
     KATABRAIN_COPILOT_SKILLS_DIR="$work/skills/copilot" \
+    KATABRAIN_CLAUDE_DESKTOP_CONFIG="$work/desktop/claude_desktop_config.json" \
+    KATABRAIN_PGREP_BIN="$stubs/pgrep" \
     KATABRAIN_PORT=3999 \
     "$root/kb" "$@"
 }
@@ -249,6 +251,62 @@ kb client revoke home-agent >/dev/null 2>&1 || die "revoking the OpenClaw client
 [[ ! -e "$work/config/clients/home-agent" && ! -e "$STUB_DIR/keychain/com.katabrain.kbtest.clients__home-agent" ]] ||
   die "revoke left the OpenClaw client behind"
 ok "an OpenClaw client gets its own credential and instructions; its secret prints only on request; revoke removes it"
+
+# --- Claude Desktop and Cowork ------------------------------------------------------
+
+desktop="$work/desktop/claude_desktop_config.json"
+mkdir -p "${desktop%/*}"
+printf '%s\n' '{"preferences":{"keep":true},"mcpServers":{"other":{"command":"/usr/bin/true"}}}' > "$desktop"
+cp "$desktop" "$work/desktop-original.json"
+: > "$STUB_DIR/argv.log"
+touch "$STUB_DIR/desktop-running"
+out="$(kb client add claude-desktop 2>&1)" && die "client add claude-desktop ran while Claude Desktop was running"
+grep -q 'quit it' <<<"$out" || die "a running Claude Desktop was not explained: $out"
+if grep -q 'register-client claude-desktop' "$STUB_DIR/argv.log"; then die "a client was registered before Claude Desktop was checked"; fi
+[[ ! -e "$work/config/clients/claude-desktop" ]] || die "a refused client add left a client behind"
+rm "$STUB_DIR/desktop-running"
+
+out="$(kb client add claude-desktop 2>&1)" || die "client add claude-desktop failed: $out"
+launcher="$work/config/clients/claude-desktop/desktop/scripts/gbrain"
+[[ -x "$launcher" ]] || die "the Desktop launcher was not installed"
+[[ ! -e "${launcher%/scripts/gbrain}/SKILL.md" ]] || die "Claude Desktop got a SKILL.md it does not read"
+jq -e --arg l "$launcher" '.mcpServers["katabrain-kbtest"] == {command: $l, args: ["serve","--surface","starter","--advertise","verbs"]}' \
+  "$desktop" >/dev/null || die "Claude Desktop's entry is not the launcher's stdio bridge: $(cat "$desktop")"
+jq -e '.preferences.keep == true and .mcpServers.other.command == "/usr/bin/true"' "$desktop" >/dev/null ||
+  die "the rest of Claude Desktop's config was not kept: $(cat "$desktop")"
+cmp -s "$desktop.katabrain-backup" "$work/desktop-original.json" || die "the config as it was is not kept beside it"
+[[ "$(cat "$STUB_DIR/keychain/com.katabrain.kbtest.clients__claude-desktop")" == client-secret-TESTONLY-claude-desktop ]] ||
+  die "the Desktop client's secret is not in the store"
+grep -q "serve --surface starter --advertise verbs" "$STUB_DIR/argv.log" || die "the MCP server was not checked"
+assert_no_secret_in_argv client-secret-TESTONLY-claude-desktop
+grep -q '^  claude-desktop  (Claude Desktop and Cowork, active)' <<<"$(kb client list 2>&1)" ||
+  die "list does not show the Desktop client"
+ok "Claude Desktop gets its own client and a stdio entry, added only while it is closed, and the rest of its config stays"
+
+jq 'del(.mcpServers["katabrain-kbtest"])' "$desktop" > "$desktop.new" && mv "$desktop.new" "$desktop"
+out="$(kb client refresh 2>&1)" || die "refresh failed: $out"
+grep -q 'put back in Claude Desktop' <<<"$out" || die "refresh did not put the entry back: $out"
+jq -e --arg l "$launcher" '.mcpServers["katabrain-kbtest"].command == $l' "$desktop" >/dev/null ||
+  die "the entry is not back after refresh"
+ok "refresh puts back an entry Claude Desktop's config lost"
+
+out="$(kb client revoke claude-desktop 2>&1)" || die "revoking the Desktop client failed: $out"
+jq -e '(.mcpServers | has("katabrain-kbtest") | not) and .mcpServers.other.command == "/usr/bin/true" and .preferences.keep' \
+  "$desktop" >/dev/null || die "revoke did not remove exactly kb's entry: $(cat "$desktop")"
+[[ ! -e "$work/config/clients/claude-desktop" && ! -e "$STUB_DIR/keychain/com.katabrain.kbtest.clients__claude-desktop" ]] ||
+  die "revoke left the Desktop client behind"
+ok "revoke removes the Desktop client and its entry, and nothing else"
+
+jq '.mcpServers["katabrain-kbtest"] = {command: "/opt/mine/server"}' "$desktop" > "$desktop.new" && mv "$desktop.new" "$desktop"
+: > "$STUB_DIR/argv.log"
+out="$(kb client add claude-desktop 2>&1)" && die "client add replaced a server kb did not add"
+grep -q 'kb did not add' <<<"$out" || die "a foreign server was not explained: $out"
+if grep -q 'register-client' "$STUB_DIR/argv.log"; then die "a client was registered over a foreign server"; fi
+out="$(kb client add claude-desktop --force 2>&1)" || die "client add --force failed: $out"
+jq -e --arg l "$launcher" '.mcpServers["katabrain-kbtest"].command == $l' "$desktop" >/dev/null ||
+  die "--force did not replace the foreign server"
+kb client revoke claude-desktop >/dev/null 2>&1 || die "cleaning up the Desktop client failed"
+ok "a server kb did not add is replaced only with --force"
 
 # --- other secret stores ------------------------------------------------------------
 
