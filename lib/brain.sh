@@ -133,7 +133,7 @@ kb_cmd_uninstall() {
   local backups tools
   backups="$(kb_backup_dir)" tools="$(kb_agent_tools_dir)"
   warn "this removes \"$KB_INSTANCE\" from this machine: its containers and volumes (the brain's"
-  warn "database and checkout, and the agent), its scheduled jobs, the skills kb installed, its"
+  warn "database and checkout, and the agent), its scheduled jobs, the skills and Claude Desktop entry kb installed, its"
   warn "secrets in $(kb_secret_store_name), and its settings."
   say "  It keeps $(kb_repo_slug "$KATABRAIN_KNOWLEDGE_REPO") on GitHub (every page is there)."
   [[ -n "$(ls -A "$backups" 2>/dev/null)" ]] && say "  It keeps the backups in $backups."
@@ -155,6 +155,9 @@ kb_cmd_uninstall() {
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     skill="$(kb_client_env "$name" KATABRAIN_SKILL_DIR || true)"
+    if [[ "$(kb_client_env "$name" KATABRAIN_CLIENT_TARGET || true)" == claude-desktop && -n "$skill" ]]; then
+      kb_desktop_remove "$skill/scripts/gbrain"
+    fi
     if [[ -n "$skill" && -f "$skill/.katabrain" ]] && grep -qx "client=$name instance=$KB_INSTANCE" "$skill/.katabrain"; then
       rm -rf "$skill"
       ok "skill removed from $skill"

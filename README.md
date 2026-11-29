@@ -2,8 +2,9 @@
 
 A personal knowledge brain you run on your own machine: [Gbrain](https://github.com/garrytan/gbrain)
 on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphaclaw)
-/ OpenClaw agent you talk to over Telegram, and terminal clients (Claude Code,
-Codex, Copilot CLI) that capture to and recall from the same brain.
+/ OpenClaw agent you talk to over Telegram, and clients (Claude Code, Codex,
+Copilot CLI, Claude Desktop and Cowork) that capture to and recall from the
+same brain.
 
 > **Status: before 1.0.** The brain, the Telegram agent and the Claude Code,
 > Codex and Copilot CLI clients work on macOS and Linux.
@@ -16,10 +17,10 @@ with a README), a fine-grained GitHub token for it with
 [docs/getting-started.md](docs/getting-started.md) walks through each.
 
 ```sh
-git -c advice.detachedHead=false clone --branch v0.2.1 https://github.com/katabrainhub/katabrain.git && cd katabrain
+git -c advice.detachedHead=false clone --branch v0.2.2 https://github.com/katabrainhub/katabrain.git && cd katabrain
 ./kb setup --brain-only        # checks each key with its provider, stores them in your keychain
 ./kb up                        # builds and starts the brain (a few minutes the first time)
-./kb client add claude-code    # or codex, or copilot: each gets its own credential and the memory skill
+./kb client add claude-code    # or codex, copilot, claude-desktop: each gets its own credential
 ```
 
 Then ask your terminal to remember something. For the Telegram agent, run
@@ -53,7 +54,8 @@ with the dashboard behind Cloudflare Access.
 - **Terminal clients** (`clients/katabrain-memory`) are the same thin client
   behind a skill, one OAuth client per terminal. The thin client runs from the
   brain's own image, so it is always the brain's release and nothing else is
-  installed on your machine.
+  installed on your machine. Claude Desktop runs the same thin client as a
+  local MCP server, for its chats and Cowork sessions.
 
 ## Repository
 

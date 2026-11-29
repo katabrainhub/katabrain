@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#
+# Stand-in for pgrep: Claude Desktop is running while $STUB_DIR/desktop-running
+# exists.
+[[ -f "$STUB_DIR/desktop-running" ]]

@@ -36,7 +36,7 @@ your own brain.
 ## 1. Set up
 
 ```sh
-git -c advice.detachedHead=false clone --branch v0.2.1 https://github.com/katabrainhub/katabrain.git
+git -c advice.detachedHead=false clone --branch v0.2.2 https://github.com/katabrainhub/katabrain.git
 cd katabrain
 ./kb setup --brain-only
 ```
@@ -105,6 +105,33 @@ run `/skills reload` in Copilot, so it picks up the new skill.
 Copilot CLI also reads the skill folders of Claude Code (`~/.claude/skills`)
 and Codex (`~/.agents/skills`). With those set up too, Copilot may use their
 copy of the skill, so its captures carry that terminal's credential.
+
+### Claude Desktop and Cowork (macOS)
+
+Quit Claude Desktop first (Claude → Quit Claude): it reads its MCP servers
+only when it starts. Then:
+
+```sh
+./kb client add claude-desktop
+```
+
+It registers Claude Desktop as its own client, like a terminal, and adds a
+`katabrain` server to Desktop's config
+(`~/Library/Application Support/Claude/claude_desktop_config.json`; the file
+as it was is kept beside it as `.katabrain-backup`). The server is the thin
+client's stdio bridge: Claude Desktop starts it on this machine, and each
+tool call goes to your brain with that client's credential, so nothing is put
+on the internet. Its first check asks for the keychain item: choose
+**Always Allow**.
+
+Reopen Claude Desktop. Chats and the Cowork sessions it runs on this Mac now
+have the brain's memory tools (`remember`, `recall`, `forget`, `correct` and
+a few more); `request_tools` brings in Gbrain's other tools for a session.
+Cowork sessions that run in Anthropic's cloud, and Claude on the web, cannot
+start a server on your Mac, so they don't get these tools.
+
+`./kb client revoke claude-desktop` cuts it off and removes only kb's entry
+from the config.
 
 ## Day to day
 
