@@ -105,4 +105,24 @@ if docker history --no-trunc "$image" | grep -E 'sk-[A-Za-z0-9]|postgres(ql)?://
 fi
 ok "no credential-shaped content in the image history"
 
+# The agent runs as its own user (docs/adr/0001-agent-privileges.md).
+[[ "$(in_image 'echo "$(id -u agent):$(id -g agent)"')" == "1001:1001" ]] || die "no agent user with uid and gid 1001"
+[[ "$(in_image 'stat -c %U /data /home/agent | sort -u')" == agent ]] || die "/data or /home/agent is not the agent user's"
+in_image 'test "$(stat -c %U /usr/local/bin/git /usr/local/bin/systemctl /opt/gbrain/bin/gbrain | sort -u)" = root &&
+  ! grep -q "@@" /usr/local/bin/git && grep -qx "OPENCLAW_REPO_ROOT=\"/data/.openclaw\"" /usr/local/bin/git' ||
+  die "the shims are not baked, root-owned, with AlphaClaw's values"
+[[ "$(in_image 'echo $ALPHACLAW_SKIP_SYSTEM_CRON_INSTALL')" == 1 ]] || die "AlphaClaw would try to install its cron entry as root"
+for f in katabrain-agent-finish katabrain-agent-pair katabrain-agent-prepare katabrain-agent-versions katabrain-openclaw \
+    katabrain-agent-spend agent-selfcheck; do
+  in_image "grep -q 'katabrain_as_agent \"\$0\" \"\$@\"' /usr/local/bin/$f" || die "$f does not drop to the agent user"
+done
+# Started as root, as docker compose exec starts it, a program runs as the agent.
+[[ "$(docker run --rm --entrypoint katabrain-openclaw "$image" --version 2>/dev/null | tail -1)" == *"OpenClaw $OPENCLAW_VERSION"* ]] ||
+  die "katabrain-openclaw does not run after dropping"
+[[ "$(docker run --rm --entrypoint bash "$image" -c 'source /usr/local/lib/katabrain/as-agent.sh; katabrain_as_agent id -un')" == agent ]] ||
+  die "katabrain_as_agent does not drop to the agent user"
+# The entrypoint runs its command as the agent, whatever it does first.
+[[ "$(docker run --rm "$image" id -un 2>/dev/null | tail -1)" == agent ]] || die "the entrypoint does not run its command as the agent user"
+ok "the agent runs as its own user: kb's programs and the entrypoint's command drop to it, and the shims are root's"
+
 echo "all agent image checks passed"

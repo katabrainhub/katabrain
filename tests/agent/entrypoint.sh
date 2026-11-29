@@ -26,6 +26,9 @@ run() {
   env -i PATH="$PATH" HOME="$work" KATABRAIN_LIB_DIR="$root/images/shared" KATABRAIN_SECRETS_DIR="$work/no-secrets" \
     KATABRAIN_SELFCHECK_BIN="$work/selfcheck" \
     KATABRAIN_CRON_FILE="$work/cron" \
+    KATABRAIN_SYNC_CRON_FILE="$work/sync-cron" \
+    KATABRAIN_SYNC_LOG="$work/sync.log" \
+    KATABRAIN_DATA_DIR="$work/data" \
     KATABRAIN_SELFCHECK_LOG="$work/selfcheck.log" \
     "$@"
 }
@@ -42,7 +45,7 @@ grep -q 'boot self-check: DEGRADED' <<<"$out" || die "a degraded boot check must
 grep -q 'stub selfcheck --boot' "$work/selfcheck.log" || die "the boot check did not run with --boot"
 ok "boot check runs with --boot, is logged, and never blocks the command"
 
-grep -qx '30 \* \* \* \* root '"$work"'/selfcheck >> '"$work"'/selfcheck.log 2>&1' "$work/cron" ||
+grep -qx '30 \* \* \* \* agent '"$work"'/selfcheck >> '"$work"'/selfcheck.log 2>&1' "$work/cron" ||
   die "hourly entry missing: $(cat "$work/cron")"
 grep -qx 'GBRAIN_VERSION=0.0.0-test' "$work/cron" || die "GBRAIN_VERSION not handed to cron"
 grep -qx 'KATABRAIN_EXPECT_CHANNELS=discord telegram' "$work/cron" || die "expectations not handed to cron"
@@ -57,9 +60,23 @@ ok "unsafe values and unrelated variables stay out of the cron file"
 
 # cron may reject a whole file over one malformed line, so every line must be an
 # assignment or a schedule.
-if grep -vE '^[A-Z_]+=|^30 \* \* \* \* root ' "$work/cron"; then
+if grep -vE '^[A-Z_]+=|^30 \* \* \* \* agent ' "$work/cron"; then
   die "the cron file has a line that is neither an assignment nor the schedule"
 fi
 ok "every cron line is an assignment or the schedule"
+
+# The workspace sync, which AlphaClaw would install as root, runs as the agent
+# user, with ALPHACLAW_ROOT_DIR in its environment, on AlphaClaw's schedule.
+grep -qx '0 \* \* \* \* agent bash "'"$work"'/data/.openclaw/.alphaclaw/hourly-git-sync.sh" >> '"$work"'/sync.log 2>&1' "$work/sync-cron" ||
+  die "the workspace sync entry is wrong: $(cat "$work/sync-cron" 2>/dev/null)"
+grep -qx "ALPHACLAW_ROOT_DIR=$work/data" "$work/sync-cron" || die "the sync entry lacks ALPHACLAW_ROOT_DIR"
+mkdir -p "$work/data/.openclaw/cron"
+printf '{"enabled": true, "schedule": "15 */2 * * *"}\n' > "$work/data/.openclaw/cron/system-sync.json"
+run GBRAIN_VERSION=0.0.0-test bash "$root/images/agent/entrypoint.sh" true >/dev/null 2>&1
+grep -q '^15 \*/2 \* \* \* agent bash ' "$work/sync-cron" || die "the schedule in AlphaClaw's config was not used: $(tail -1 "$work/sync-cron")"
+printf '{"enabled": false}\n' > "$work/data/.openclaw/cron/system-sync.json"
+run GBRAIN_VERSION=0.0.0-test bash "$root/images/agent/entrypoint.sh" true >/dev/null 2>&1
+[[ ! -e "$work/sync-cron" ]] || die "a disabled sync kept its cron entry"
+ok "the workspace sync runs as the agent user, on AlphaClaw's schedule, and not at all when disabled"
 
 echo "all entrypoint checks passed"

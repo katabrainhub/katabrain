@@ -1,7 +1,7 @@
 # ADR 0001: The agent runs as root, for now
 
-- Status: accepted for milestone 4; the non-root design below is proposed
-- Date: 2026-11-22
+- Status: accepted for milestone 4; superseded for v0.2 by the decision at the end
+- Date: 2026-11-22 (v0.2 decision: 2026-11-28)
 
 ## Context
 
@@ -112,3 +112,101 @@ exactly those on the allowlist. An allowed tool there keeps the meaning of the
 approval without waiting for the non-root design. The self-check asserts the
 folder is read-only, and reports any allowlisted path under `/data`, which
 the agent could rewrite.
+
+## Decision for v0.2: the agent drops to an `agent` user
+
+Measured on the running agent (v0.1.8) on 2026-11-28: every process runs as
+root (tini, the entrypoint, AlphaClaw, the gateway and its workers, the brain
+relay, cron and both hourly jobs). The volume is root-owned. The image has
+`setpriv` (util-linux) and a `node` user (uid 1000). Plugins install into the
+volume (`/data/.openclaw/extensions`). AlphaClaw rewrites `/usr/local/bin/git`
+and `/usr/local/bin/systemctl` at every boot: the systemctl shim is its
+`lib/scripts/systemctl` as is, the git shim its `lib/scripts/git` with three
+values that are constant here (`/usr/bin/git`, `/data/.openclaw`,
+`/tmp/alphaclaw-git-askpass.sh`).
+
+The design, adopted:
+
+1. **A dedicated user**, `agent` (uid and gid 1001, no login shell, home
+   `/home/agent`), rather than the image's `node`: "owned by the agent" then
+   means one thing, and nothing else in the image shares its uid. The home is
+   a real one, like root's today: AlphaClaw links `~/.openclaw` to the volume
+   and npm keeps its cache there, out of the volume and its backups.
+2. **The image bakes what AlphaClaw would write as root at boot**: the two
+   shims, rendered at build time, root-owned and 0755. As `agent`, AlphaClaw's
+   own attempt to overwrite them fails and is logged as skipped.
+3. **The entrypoint stays root for its first steps only**, then drops for good.
+   On every boot it:
+   - hands `/data` to `agent`: every file not owned by it (an older volume, a
+     restore, a `docker exec` as root) is given to it, so the first boot of
+     v0.2 migrates an existing volume and later boots repair drift;
+   - writes both cron entries (the workspace sync and the self-check) to run
+     as `agent`, with their logs in `/data`, and starts cron (a root daemon
+     that runs each job as the user its entry names);
+   - starts the brain relay as `agent`;
+   - reads the Compose secrets and execs AlphaClaw through
+     `setpriv --reuid agent --regid agent --init-groups --inh-caps=-all`, so the
+     agent and everything it spawns has no capabilities and cannot regain them
+     (`no-new-privileges` stays).
+4. **kb's own programs in the agent drop to `agent` when started as root**
+   (finish, pair, prepare, the self-check, `katabrain-openclaw`, the version and
+   spend readers). Every `docker compose exec` kb makes then writes as the
+   agent, and a manual `docker exec` does not leave root-owned files behind.
+5. **The agent's Compose secrets are readable by `agent`** (`uid: "1001"`,
+   mode 0400). It holds their values in its environment already; the files let
+   kb's programs read them after dropping.
+6. **The self-check asserts it**: AlphaClaw and the gateway run as `agent`,
+   and the Gbrain thin client, the shims and `/opt/owner-tools` are not
+   writable by it.
+
+What it buys: nothing in the image is writable by the agent, so OpenClaw offers
+"allow always" for an image binary (a `grep`, the Gbrain client), and an
+allowed binary keeps meaning what was approved. Anything the agent installs
+into `/data` stays one-shot, which is the protection the rule exists for. A
+compromised agent can no longer rewrite its own tools, its cron entries or the
+image.
+
+### Migration and rollback
+
+- **Forward:** `kb update` takes its backup, then starts v0.2. The new
+  entrypoint hands the volume to `agent` in seconds (about 160 MB here).
+  `kb update` fails over to its rollback if the agent does not come up healthy.
+- **Rollback:** v0.1.x runs as root, and root reads and writes files owned by
+  `agent`, so the previous release works on a migrated volume. The rollback
+  restores the pre-update backup in any case.
+- **Backups:** archives keep numeric owners; a v0.2 restore is handed to
+  `agent` again at the next boot.
+
+### Rehearsed before release
+
+On a copy of the production volume (26,378 files, 210 MB), with its Telegram
+and GitHub tokens removed so it could not poll the bot or push, in a throwaway
+container of the v0.2 image:
+
+- The first boot handed every file to `agent` in seconds; none stayed root's.
+- AlphaClaw, the gateway and its workers ran as `agent`; only tini and cron
+  stayed root. AlphaClaw logged its shim, cron and gog steps as skipped, and
+  the gateway came up ready.
+- kb's programs, started as root as `docker compose exec` starts them,
+  dropped: the self-check ("AlphaClaw and the gateway run as agent"),
+  `katabrain-openclaw`, the spend reader. None left a root-owned file.
+- As `agent`, `/usr/bin/grep`, the Gbrain client, the shims and OpenClaw's own
+  files are read-only; its configuration in `/data` is not.
+- The gateway restarted through the systemctl shim, as `agent`, and a plugin
+  installed into the volume.
+
+Left to the live update, with its rollback: Telegram itself, the hourly sync
+pushing, and a real "allow always" prompt.
+
+### To verify before release
+
+- AlphaClaw boots as `agent` with the cron entries and shims pre-installed, and
+  its hourly sync commits and pushes.
+- The Telegram, OpenAI and Tavily plugins work, and a plugin installs into the
+  volume.
+- `katabrain-openclaw`, `kb agent review`, pairing and the self-check work
+  after dropping.
+- OpenClaw offers "allow always" for an image binary, and still not for one
+  in `/data`.
+- The gateway restarts through the systemctl shim.
+

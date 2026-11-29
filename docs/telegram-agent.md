@@ -123,9 +123,12 @@ while you are logged out.
   `./kb gbrain` instead.
 - Its workspace repository holds no secrets: AlphaClaw keeps provider keys and
   the bot token in the agent's own volume.
-- It runs as root inside its container, so OpenClaw never offers
-  "allow always" for a command; [ADR 0001](adr/0001-agent-privileges.md)
-  explains why, and the plan to change it.
+- It runs as its own user, `agent`, without capabilities: the container
+  starts as root only to hand the agent its volume and install its hourly
+  jobs. Nothing in the image is writable by it, so OpenClaw can offer
+  "allow always" for an image program such as `grep`, and that approval stays
+  meaningful; a program the agent installs into its own volume still asks
+  every time ([ADR 0001](adr/0001-agent-privileges.md)).
 
 ## Your own tools
 

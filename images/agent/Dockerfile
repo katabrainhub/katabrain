@@ -58,6 +58,7 @@ RUN test -n "${ALPHACLAW_VERSION}" && test -n "${OPENCLAW_VERSION}" \
 # time; nothing about a deployment is baked in.
 ENV PATH="/app/node_modules/.bin:$PATH" \
     ALPHACLAW_ROOT_DIR=/data \
+    ALPHACLAW_SKIP_SYSTEM_CRON_INSTALL=1 \
     GBRAIN_HOME=/data \
     OPENCLAW_WORKSPACE=/data/.openclaw/workspace \
     GBRAIN_VERSION=${GBRAIN_VERSION} \
@@ -78,6 +79,24 @@ RUN ln -s /opt/gbrain/bin/gbrain /usr/local/bin/gbrain \
     && grep -qx "commit ${GBRAIN_COMMIT}" /opt/gbrain/VERSION \
     && mkdir -p /data
 
+# The agent runs as this user (docs/adr/0001-agent-privileges.md): uid 1001,
+# not the image's node (1000), so "owned by the agent" means one thing. /data
+# is its, so an empty volume starts that way; the entrypoint hands over an
+# older one.
+RUN groupadd --gid 1001 agent \
+    && useradd --uid 1001 --gid 1001 --create-home --home-dir /home/agent --shell /usr/sbin/nologin agent \
+    && chown agent:agent /data
+
+# What AlphaClaw writes into /usr/local/bin at boot when it runs as root,
+# rendered here the way it renders them, so they are root's and the agent
+# cannot change them. Its own attempt, as the agent user, is logged as skipped.
+RUN scripts=/app/node_modules/@chrysb/alphaclaw/lib/scripts \
+    && sed -e 's#@@REAL_GIT@@#/usr/bin/git#' -e 's#@@OPENCLAW_REPO_ROOT@@#/data/.openclaw#' \
+         -e 's#@@ASKPASS_PATH@@#/tmp/alphaclaw-git-askpass.sh#' "$scripts/git" > /usr/local/bin/git \
+    && ! grep -q '@@' /usr/local/bin/git \
+    && install -m 0755 "$scripts/systemctl" /usr/local/bin/systemctl \
+    && chmod 0755 /usr/local/bin/git
+
 COPY entrypoint.sh /usr/local/bin/katabrain-entrypoint
 COPY selfcheck.sh /usr/local/bin/agent-selfcheck
 COPY finish.sh /usr/local/bin/katabrain-agent-finish
@@ -85,6 +104,7 @@ COPY pair.sh /usr/local/bin/katabrain-agent-pair
 COPY prepare.sh /usr/local/bin/katabrain-agent-prepare
 COPY versions.sh /usr/local/bin/katabrain-agent-versions
 COPY openclaw.sh /usr/local/bin/katabrain-openclaw
+COPY as-agent.sh /usr/local/lib/katabrain/as-agent.sh
 COPY spend.sh /usr/local/bin/katabrain-agent-spend
 # `shared` is a named build context (images/shared), like `probe`.
 # hadolint ignore=DL3022
@@ -104,12 +124,14 @@ RUN chmod 0755 /usr/local/bin/katabrain-entrypoint /usr/local/bin/agent-selfchec
        /usr/local/bin/katabrain-agent-prepare /usr/local/bin/katabrain-agent-versions \
        /usr/local/bin/katabrain-openclaw /usr/local/bin/katabrain-agent-spend \
     && chmod 0644 /usr/local/lib/katabrain/secrets.sh /usr/local/lib/katabrain/brain-relay.js \
+       /usr/local/lib/katabrain/as-agent.sh \
        /usr/local/lib/katabrain/workspace.history \
        /usr/local/lib/katabrain/prepare-auth-store.mjs \
     && for f in katabrain-entrypoint agent-selfcheck katabrain-agent-finish katabrain-agent-pair \
          katabrain-agent-prepare katabrain-agent-versions katabrain-openclaw katabrain-agent-spend; do bash -n "/usr/local/bin/$f"; done \
     && node --check /usr/local/lib/katabrain/prepare-auth-store.mjs \
-    && node --check /usr/local/lib/katabrain/brain-relay.js
+    && node --check /usr/local/lib/katabrain/brain-relay.js \
+    && bash -n /usr/local/lib/katabrain/as-agent.sh
 
 WORKDIR /app
 EXPOSE 3000

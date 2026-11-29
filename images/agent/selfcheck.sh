@@ -24,6 +24,13 @@
 
 set -uo pipefail
 
+# Started as root (a docker compose exec), this runs as the agent user instead.
+if [[ -r /usr/local/lib/katabrain/as-agent.sh ]]; then
+  # shellcheck source=as-agent.sh
+  source /usr/local/lib/katabrain/as-agent.sh
+  katabrain_as_agent "$0" "$@"
+fi
+
 readonly OPENCLAW_DIR="${OPENCLAW_DIR_OVERRIDE:-/data/.openclaw}"
 readonly ENV_FILE="${AGENT_ENV_FILE:-/data/.env}"
 
@@ -391,6 +398,29 @@ PY
   fi
 else
   note_degraded "$EXEC_APPROVALS_DB is absent; the exec posture is whatever the gateway defaults to, not necessarily the cautious one"
+fi
+
+# --- The agent's own user --------------------------------------------------------
+#
+# AlphaClaw and the gateway run as the agent user, and what it may run but must
+# not change is not writable by it (docs/adr/0001-agent-privileges.md). Skipped
+# at boot, before AlphaClaw starts, and outside the image.
+
+AGENT_USER="${KATABRAIN_AGENT_USER:-agent}"
+if (( ! ${boot_mode:-0} )) && id -u "$AGENT_USER" >/dev/null 2>&1; then
+  # The processes themselves: tini (pid 1) carries "alphaclaw start" as its
+  # argument, so a looser pattern finds it.
+  as_root="$(pgrep -u 0 -f '^(node [^ ]*alphaclaw start|openclaw-gateway|node [^ ]*openclaw gateway run)' 2>/dev/null | head -3 | tr '\n' ' ')"
+  if [[ -n "$as_root" ]]; then
+    note_degraded "AlphaClaw or the gateway runs as root (pid $as_root); it should run as $AGENT_USER, so it cannot change its own tools"
+  else
+    log "user: AlphaClaw and the gateway run as $AGENT_USER"
+  fi
+  if [[ "$(id -u)" == "$(id -u "$AGENT_USER")" ]]; then
+    for tool in /opt/gbrain/bin/gbrain /usr/local/bin/git /usr/local/bin/systemctl; do
+      [[ -e "$tool" && -w "$tool" ]] && note_degraded "$tool is writable by $AGENT_USER, so the agent could change a program it runs"
+    done
+  fi
 fi
 
 # --- Owner tools ------------------------------------------------------------------

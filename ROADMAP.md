@@ -168,17 +168,15 @@ Each came from running the previous one in production:
   (`./kb agent tools`).
 - **v0.1.8** from the fresh-account test: `./kb uninstall`, a first `kb up`
   that waits out the brain's first maintenance pass, quieter activation.
+- **v0.2.0** the agent runs as its own user, without capabilities.
 
 ## Toward v1.0
 
 In this order:
 
 1. **The fresh-account test.** Done on macOS (above). The same on a Linux VM.
-2. **The agent runs as non-root (v0.2).** The design in
-   [ADR 0001](docs/adr/0001-agent-privileges.md): a root entrypoint does the
-   root-only work, then drops to an `agent` user, so nothing in the image is
-   writable by the agent and OpenClaw can offer "allow always". Existing agent
-   volumes are handed over once, exercised by `kb update` and its rollback.
+2. **The agent runs as non-root.** Done in v0.2.0
+   ([ADR 0001](docs/adr/0001-agent-privileges.md)).
 3. **A refresh of the pins.** Gbrain, AlphaClaw and OpenClaw move together,
    with the update rehearsed against a copy of a real database.
 4. **Public.** A last pass over the history and the docs, then the repository

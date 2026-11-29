@@ -9,6 +9,13 @@
 
 set -Eeuo pipefail
 
+# Started as root (a docker compose exec), this runs as the agent user instead.
+if [[ -r /usr/local/lib/katabrain/as-agent.sh ]]; then
+  # shellcheck source=as-agent.sh
+  source /usr/local/lib/katabrain/as-agent.sh
+  katabrain_as_agent "$0" "$@"
+fi
+
 readonly OPENCLAW_DIR="/data/.openclaw"
 
 # Commands that talk to the running gateway need its token, a Compose secret
