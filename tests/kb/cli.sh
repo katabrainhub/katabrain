@@ -270,14 +270,14 @@ out="$(kb client add claude-desktop 2>&1)" || die "client add claude-desktop fai
 launcher="$work/config/clients/claude-desktop/desktop/scripts/gbrain"
 [[ -x "$launcher" ]] || die "the Desktop launcher was not installed"
 [[ ! -e "${launcher%/scripts/gbrain}/SKILL.md" ]] || die "Claude Desktop got a SKILL.md it does not read"
-jq -e --arg l "$launcher" '.mcpServers["katabrain-kbtest"] == {command: $l, args: ["serve","--surface","starter","--advertise","verbs"]}' \
+jq -e --arg l "$launcher" '.mcpServers["katabrain-kbtest"] == {command: $l, args: ["serve","--surface","starter"]}' \
   "$desktop" >/dev/null || die "Claude Desktop's entry is not the launcher's stdio bridge: $(cat "$desktop")"
 jq -e '.preferences.keep == true and .mcpServers.other.command == "/usr/bin/true"' "$desktop" >/dev/null ||
   die "the rest of Claude Desktop's config was not kept: $(cat "$desktop")"
 cmp -s "$desktop.katabrain-backup" "$work/desktop-original.json" || die "the config as it was is not kept beside it"
 [[ "$(cat "$STUB_DIR/keychain/com.katabrain.kbtest.clients__claude-desktop")" == client-secret-TESTONLY-claude-desktop ]] ||
   die "the Desktop client's secret is not in the store"
-grep -q "serve --surface starter --advertise verbs" "$STUB_DIR/argv.log" || die "the MCP server was not checked"
+grep -q "serve --surface starter$" "$STUB_DIR/argv.log" || die "the MCP server was not checked"
 assert_no_secret_in_argv client-secret-TESTONLY-claude-desktop
 grep -q '^  claude-desktop  (Claude Desktop and Cowork, active)' <<<"$(kb client list 2>&1)" ||
   die "list does not show the Desktop client"
@@ -285,10 +285,19 @@ ok "Claude Desktop gets its own client and a stdio entry, added only while it is
 
 jq 'del(.mcpServers["katabrain-kbtest"])' "$desktop" > "$desktop.new" && mv "$desktop.new" "$desktop"
 out="$(kb client refresh 2>&1)" || die "refresh failed: $out"
-grep -q 'put back in Claude Desktop' <<<"$out" || die "refresh did not put the entry back: $out"
+grep -q 'Claude Desktop entry written' <<<"$out" || die "refresh did not put the entry back: $out"
 jq -e --arg l "$launcher" '.mcpServers["katabrain-kbtest"].command == $l' "$desktop" >/dev/null ||
   die "the entry is not back after refresh"
-ok "refresh puts back an entry Claude Desktop's config lost"
+jq --arg l "$launcher" '.mcpServers["katabrain-kbtest"] = {command: $l, args: ["serve","--surface","starter","--advertise","verbs"]}' \
+  "$desktop" > "$desktop.new" && mv "$desktop.new" "$desktop"
+touch "$STUB_DIR/desktop-running"
+out="$(kb client refresh 2>&1)" || die "refresh failed: $out"
+grep -q 'missing or out of date; quit Claude Desktop' <<<"$out" || die "an outdated entry was rewritten while Claude Desktop ran: $out"
+rm "$STUB_DIR/desktop-running"
+kb client refresh >/dev/null 2>&1 || die "refresh failed"
+jq -e '.mcpServers["katabrain-kbtest"].args == ["serve","--surface","starter"]' "$desktop" >/dev/null ||
+  die "refresh did not bring an outdated entry up to date: $(cat "$desktop")"
+ok "refresh puts back an entry Claude Desktop's config lost, and updates an outdated one once Desktop is closed"
 
 out="$(kb client revoke claude-desktop 2>&1)" || die "revoking the Desktop client failed: $out"
 jq -e '(.mcpServers | has("katabrain-kbtest") | not) and .mcpServers.other.command == "/usr/bin/true" and .preferences.keep' \

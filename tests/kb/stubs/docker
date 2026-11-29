@@ -119,7 +119,7 @@ case "${1:-}" in
         shift 3
         exec jq "$@"
         ;;
-      *" serve --surface starter --advertise verbs")
+      *" serve --surface starter")
         read -r _ || true
         printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"gbrain"}}}'
         cat >/dev/null

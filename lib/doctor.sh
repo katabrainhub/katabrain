@@ -212,8 +212,8 @@ kb_doctor_run() {
       doc_warn "$name runs ${env:-an unknown image}, not this release's $KB_GBRAIN_IMAGE" refresh
     elif [[ -n "$skill" ]] && ! cmp -s "$KB_ROOT/clients/katabrain-memory/scripts/gbrain" "$skill/scripts/gbrain"; then
       doc_warn "$name's launcher is from another release" refresh
-    elif [[ "$target" == claude-desktop && "$(kb_desktop_command)" != "$skill/scripts/gbrain" ]]; then
-      doc_warn "$name is missing from Claude Desktop's config" refresh
+    elif [[ "$target" == claude-desktop ]] && ! kb_desktop_current "$skill/scripts/gbrain"; then
+      doc_warn "$name's Claude Desktop entry is missing or out of date" refresh
     else
       doc_ok "$name up to date"
     fi
