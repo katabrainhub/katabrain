@@ -34,6 +34,13 @@
 
 set -Eeuo pipefail
 
+# Started as root (a docker compose exec), this runs as the agent user instead.
+if [[ -r /usr/local/lib/katabrain/as-agent.sh ]]; then
+  # shellcheck source=as-agent.sh
+  source /usr/local/lib/katabrain/as-agent.sh
+  katabrain_as_agent "$0" "$@"
+fi
+
 readonly OPENCLAW_DIR="/data/.openclaw"
 readonly WORKSPACE="$OPENCLAW_DIR/workspace"
 readonly TEMPLATES="${KATABRAIN_WORKSPACE_TEMPLATES:-/opt/katabrain/workspace}"

@@ -189,12 +189,14 @@ services:
       GBRAIN_REMOTE_MCP_URL: ${KATABRAIN_BRAIN_URL:?}/mcp
       GBRAIN_REMOTE_CLIENT_ID: ${KATABRAIN_AGENT_CLIENT_ID:-}
     secrets:
-      # Read by the entrypoint as root, then inherited by AlphaClaw and the
-      # gateway; the agent's provider keys and bot token live in its own /data/.env.
-      - {source: setup_password, target: SETUP_PASSWORD, mode: 0400}
-      - {source: gateway_token, target: OPENCLAW_GATEWAY_TOKEN, mode: 0400}
-      - {source: webhook_token, target: WEBHOOK_TOKEN, mode: 0400}
-      - {source: agent_client_secret, target: GBRAIN_REMOTE_CLIENT_SECRET, mode: 0400}
+      # Read by the entrypoint and inherited by AlphaClaw and the gateway, which
+      # run as the agent user (1001); readable by it so kb's programs in the
+      # agent can read them too. The agent's provider keys and bot token live in
+      # its own /data/.env.
+      - {source: setup_password, target: SETUP_PASSWORD, uid: "1001", mode: 0400}
+      - {source: gateway_token, target: OPENCLAW_GATEWAY_TOKEN, uid: "1001", mode: 0400}
+      - {source: webhook_token, target: WEBHOOK_TOKEN, uid: "1001", mode: 0400}
+      - {source: agent_client_secret, target: GBRAIN_REMOTE_CLIENT_SECRET, uid: "1001", mode: 0400}
     depends_on:
       gbrain:
         condition: service_healthy
@@ -214,9 +216,11 @@ services:
     # cap restarts the container rather than push the host into swap; kb's
     # alerts warn at 85% of it.
     mem_limit: 4g
-    # Runs as root (docs/adr/0001-agent-privileges.md). Nothing it runs can
-    # gain privileges through a setuid binary, and it keeps none of the
-    # capabilities it never uses.
+    # Starts as root for the entrypoint's first steps, which then runs the
+    # agent as its own user without capabilities
+    # (docs/adr/0001-agent-privileges.md). Nothing it runs can gain privileges
+    # through a setuid binary, and it keeps none of the capabilities it never
+    # uses.
     cap_drop: [AUDIT_WRITE, MKNOD, NET_RAW, SETFCAP, SYS_CHROOT]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

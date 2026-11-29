@@ -18,12 +18,14 @@ projects; we will help route a report if you are unsure.
   the brain and the agent publish ports on `127.0.0.1` only.
 - **Containers keep only the privileges they use.** Postgres and the brain
   start as root only to own their data folder, then drop to their own user,
-  keeping just the five capabilities that takes. The agent runs as root (ADR
-  0001) without the capabilities it never uses. None of them can gain
-  privileges through a setuid binary. Programs you write for the agent come
-  from a folder mounted read-only (`./kb agent tools`): even as root it can
-  run one you allowed but not change it, and the self-check reports an
-  allowed program in its own volume, which it could. A terminal's thin client runs read-only,
+  keeping just the five capabilities that takes. The agent's entrypoint keeps
+  root only to hand the agent its volume and install its hourly jobs, then
+  runs AlphaClaw as the `agent` user without capabilities (ADR 0001): it
+  cannot change the image, its tools or its cron entries, and the self-check
+  asserts it. None of them can gain privileges through a setuid binary.
+  Programs you write for the agent come from a folder mounted read-only
+  (`./kb agent tools`), and the self-check reports an allowed program in the
+  agent's own volume, which it could rewrite. A terminal's thin client runs read-only,
   with no capabilities at all.
 - **The agent cannot rewrite its own rules by design, and you would see if it
   did.** Every session loads `hooks/katabrain/GOVERNANCE.md`: the agent

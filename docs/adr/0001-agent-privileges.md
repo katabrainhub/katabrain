@@ -128,8 +128,10 @@ values that are constant here (`/usr/bin/git`, `/data/.openclaw`,
 The design, adopted:
 
 1. **A dedicated user**, `agent` (uid and gid 1001, no login shell, home
-   `/data`), rather than the image's `node`: "owned by the agent" then means
-   one thing, and nothing else in the image shares its uid.
+   `/home/agent`), rather than the image's `node`: "owned by the agent" then
+   means one thing, and nothing else in the image shares its uid. The home is
+   a real one, like root's today: AlphaClaw links `~/.openclaw` to the volume
+   and npm keeps its cache there, out of the volume and its backups.
 2. **The image bakes what AlphaClaw would write as root at boot**: the two
    shims, rendered at build time, root-owned and 0755. As `agent`, AlphaClaw's
    own attempt to overwrite them fails and is logged as skipped.
@@ -174,6 +176,27 @@ image.
   restores the pre-update backup in any case.
 - **Backups:** archives keep numeric owners; a v0.2 restore is handed to
   `agent` again at the next boot.
+
+### Rehearsed before release
+
+On a copy of the production volume (26,378 files, 210 MB), with its Telegram
+and GitHub tokens removed so it could not poll the bot or push, in a throwaway
+container of the v0.2 image:
+
+- The first boot handed every file to `agent` in seconds; none stayed root's.
+- AlphaClaw, the gateway and its workers ran as `agent`; only tini and cron
+  stayed root. AlphaClaw logged its shim, cron and gog steps as skipped, and
+  the gateway came up ready.
+- kb's programs, started as root as `docker compose exec` starts them,
+  dropped: the self-check ("AlphaClaw and the gateway run as agent"),
+  `katabrain-openclaw`, the spend reader. None left a root-owned file.
+- As `agent`, `/usr/bin/grep`, the Gbrain client, the shims and OpenClaw's own
+  files are read-only; its configuration in `/data` is not.
+- The gateway restarted through the systemctl shim, as `agent`, and a plugin
+  installed into the volume.
+
+Left to the live update, with its rollback: Telegram itself, the hourly sync
+pushing, and a real "allow always" prompt.
 
 ### To verify before release
 
