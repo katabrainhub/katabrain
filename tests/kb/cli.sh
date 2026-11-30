@@ -134,15 +134,18 @@ ok "secrets reach only the Compose commands that create containers, and never a 
 
 # --- the guard against someone else's deployment ----------------------------------
 
-printf 'kbtest-gbrain-1 \n' > "$STUB_DIR/ps"
+printf 'kbtest-gbrain-1||False\n' > "$STUB_DIR/ps"
 out="$(kb up 2>&1)" && die "kb up ignored a foreign deployment"
 grep -q 'another deployment already uses the name "kbtest"' <<<"$out" || die "foreign deployment not explained: $out"
-printf 'kbtest-gbrain-1 1\n' > "$STUB_DIR/ps"
-printf 'kbtest_gbrain-data \n' > "$STUB_DIR/volumes"
+printf 'kbtest-gbrain-1|1|False\n' > "$STUB_DIR/ps"
+printf 'kbtest_gbrain-data||volume\n' > "$STUB_DIR/volumes"
 out="$(kb compose up 2>&1)" && die "a foreign volume was ignored"
 grep -q 'kbtest_gbrain-data' <<<"$out" || die "the foreign volume was not named: $out"
-rm -f "$STUB_DIR/ps" "$STUB_DIR/volumes"
-ok "a project or volume of the same name that kb did not create is refused"
+rm -f "$STUB_DIR/volumes"
+printf 'kbtest-gbrain-1|1|False\nsweet_wu||\n' > "$STUB_DIR/ps"
+out="$(kb compose up -d 2>&1)" || die "a thin client run from the brain's image was taken for a foreign deployment: $out"
+rm -f "$STUB_DIR/ps"
+ok "a project or volume of the same name that kb did not create is refused; a thin client from the brain's image is not"
 
 # --- the client launcher ----------------------------------------------------------
 
@@ -205,6 +208,10 @@ for pair in claude-code:claude codex:agents copilot:copilot; do
 done
 assert_no_secret_in_argv client-secret-TESTONLY-claude-code client-secret-TESTONLY-codex client-secret-TESTONLY-copilot
 ok "Claude Code, Codex and Copilot each get their own client, secret and skill, in their own folder"
+grep 'init --mcp-only' "$STUB_DIR/argv.log" | grep -q -- '--label com.docker.compose.project= --label com.docker.compose.service= ' ||
+  die "the launcher runs the brain's image with the image's Compose labels"
+grep 'init --mcp-only' "$STUB_DIR/argv.log" | grep -q -- '--label io.katabrain.client=codex ' || die "the launcher's container is not marked as its client's"
+ok "the launcher clears the Compose labels the brain's image carries"
 
 out="$(kb client add codex 2>&1)" && die "a second codex client was accepted"
 grep -q 'already exists' <<<"$out" || die "duplicate client not explained: $out"

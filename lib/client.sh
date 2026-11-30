@@ -307,8 +307,12 @@ kb_desktop_running() {
 }
 
 # kb_jq <args...>: jq from the brain's image, stdin to stdout, without network.
+# Compose built the image and labelled it with the project; cleared here, so
+# the container is not taken for part of the deployment.
 kb_jq() {
-  "$KB_DOCKER" run --rm -i --network none --entrypoint jq "$KB_GBRAIN_IMAGE" "$@"
+  "$KB_DOCKER" run --rm -i --network none \
+    --label com.docker.compose.project= --label com.docker.compose.service= --label com.docker.compose.version= \
+    --entrypoint jq "$KB_GBRAIN_IMAGE" "$@"
 }
 
 # The command Claude Desktop runs under kb's server name, if any. Fails when
