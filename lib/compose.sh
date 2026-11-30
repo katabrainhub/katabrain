@@ -101,16 +101,19 @@ kb_compose_secrets() {
 
 # Every container and volume this repository creates carries io.katabrain.kb.
 # A project of the same name without it is someone else's deployment (an older
-# KataBrain, say): Compose would adopt its volumes, so refuse instead.
+# KataBrain, say): Compose would adopt its volumes, so refuse instead. Only
+# containers Compose created count (they carry com.docker.compose.oneoff): a
+# thin client run from the Compose-built brain image inherits the project's
+# labels from the image, and Claude Desktop keeps one running.
 kb_guard_foreign_project() {
   local foreign
   foreign="$(
     {
       "$KB_DOCKER" ps -a --filter "label=com.docker.compose.project=$KB_INSTANCE" \
-        --format '{{.Names}} {{.Label "io.katabrain.kb"}}'
+        --format '{{.Names}}|{{.Label "io.katabrain.kb"}}|{{.Label "com.docker.compose.oneoff"}}'
       "$KB_DOCKER" volume ls --filter "label=com.docker.compose.project=$KB_INSTANCE" \
-        --format '{{.Name}} {{.Label "io.katabrain.kb"}}'
-    } | awk '$2 != "1" { print $1 }'
+        --format '{{.Name}}|{{.Label "io.katabrain.kb"}}|volume'
+    } | awk -F'|' '$2 != "1" && $3 != "" { print $1 }'
   )"
   if [[ -n "$foreign" ]]; then
     die "$(printf 'another deployment already uses the name "%s":\n%s\nRun this one beside it with a different name, e.g. KATABRAIN_INSTANCE=kb2 ./kb setup --brain-only' \
