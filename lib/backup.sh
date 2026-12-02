@@ -103,6 +103,39 @@ kb_sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shas
 
 # A backup that fails, from any step, leaves backup.failed for the alerts and
 # doctor; the next one that succeeds removes it.
+# kb_copy_agent_tools <from> <to>: the agent's tools folder, without the
+# top-level entries its .backupignore names (one name or glob per line, #
+# comments): a large program you can download again need not fill every
+# backup. What is left out is said.
+kb_copy_agent_tools() {
+  local from="$1" to="$2" entry name pattern skip skipped=""
+  local patterns=()
+  if [[ -f "$from/.backupignore" ]]; then
+    while IFS= read -r pattern || [[ -n "$pattern" ]]; do
+      pattern="${pattern%%#*}"
+      pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+      pattern="${pattern%"${pattern##*[![:space:]]}"}"
+      [[ -z "$pattern" ]] || patterns+=("$pattern")
+    done < "$from/.backupignore"
+  fi
+  mkdir -p "$to"
+  for entry in "$from"/* "$from"/.[!.]* "$from"/..?*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    name="${entry##*/}"
+    skip=0
+    for pattern in ${patterns[@]+"${patterns[@]}"}; do
+      # shellcheck disable=SC2053 # the pattern is a glob on purpose
+      [[ "$name" == $pattern ]] && skip=1
+    done
+    if (( skip )); then
+      skipped+="${skipped:+, }$name"
+    else
+      cp -Rp "$entry" "$to/"
+    fi
+  done
+  [[ -z "$skipped" ]] || say "  left out of the backup, as the agent's .backupignore asks: $skipped"
+}
+
 kb_backup_finish() {
   local rc=$?
   kb_backup_cleanup
@@ -167,8 +200,7 @@ kb_backup_run() {
   cp "$KB_SOURCES" "$work/config/sources.json"
   # The programs you wrote for the agent live only on this machine.
   if [[ -d "$(kb_agent_tools_dir)" ]] && [[ -n "$(ls -A "$(kb_agent_tools_dir)" 2>/dev/null)" ]]; then
-    mkdir -p "$work/config/agent-tools"
-    cp -Rp "$(kb_agent_tools_dir)/." "$work/config/agent-tools/"
+    kb_copy_agent_tools "$(kb_agent_tools_dir)" "$work/config/agent-tools"
   fi
   # Every secret in use except the passphrase itself, which would be useless
   # inside the file it opens.

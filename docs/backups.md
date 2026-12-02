@@ -22,7 +22,9 @@ Each backup is a single `.kbbackup` file with:
   pushed) and the agent's volume, each archived while its container is paused
   for a moment, so nothing is caught mid-write;
 - the settings and the secrets: API keys, tokens, the database password, the
-  agent's credentials.
+  agent's credentials;
+- the agent's tools folder, except what its `.backupignore` names
+  ([your own tools](telegram-agent.md#your-own-tools)).
 
 The file is encrypted (AES-256, the key derived from a passphrase with
 PBKDF2, 600,000 rounds), so it can go to a synced folder or another disk. The
