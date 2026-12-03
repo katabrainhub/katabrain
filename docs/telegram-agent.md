@@ -151,6 +151,9 @@ makes allowing it safe. An allowed program in the agent's own volume
 (`/data`) is one it could rewrite and then run anything through, so the
 self-check reports such an entry. `KATABRAIN_AGENT_TOOLS_DIR` in the settings
 moves the folder; backups carry it, and a restore puts it back where none is.
+A `.backupignore` file in the folder leaves out what can be downloaded again
+(one name or glob per line, such as a large renderer binary): backups say what
+they left out, and after a restore you reinstall those.
 
 A program reads what it needs at run time: the agent's provider keys are in
 `/data/.env` inside the container, and stay out of the conversation as long

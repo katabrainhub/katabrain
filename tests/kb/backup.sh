@@ -53,10 +53,15 @@ mkdir -p "$STUB_DIR/vol/kbbackup_postgres-data"
 
 # --- backup ---------------------------------------------------------------------------
 
-# A program written for the agent lives only on this machine.
-mkdir -p "$work/config/agent-tools"
+# A program written for the agent lives only on this machine; a large one
+# that can be downloaded again is named in .backupignore.
+mkdir -p "$work/config/agent-tools/renderer-licenses"
 printf '#!/bin/sh\necho collected\n' > "$work/config/agent-tools/market-collect"
 chmod 0755 "$work/config/agent-tools/market-collect"
+printf 'big binary\n' > "$work/config/agent-tools/renderer"
+printf 'license\n' > "$work/config/agent-tools/renderer-licenses/LICENSE"
+printf '# downloaded again by its installer\nrenderer   \nrenderer-licenses\n*.d\n' > "$work/config/agent-tools/.backupignore"
+mkdir -p "$work/config/agent-tools/tool.d" && printf 'sdk\n' > "$work/config/agent-tools/tool.d/sdk.py"
 : > "$STUB_DIR/argv.log"
 out="$(kb backup 2>&1)" || die "backup failed: $out"
 file="$(find "$work/config/backups" -name 'katabrain-kbbackup-*.kbbackup' | head -1)"
@@ -72,9 +77,14 @@ ok "backup writes one encrypted, private file, pausing the brain only around its
 
 decrypt "$file" "$work/open"
 for f in manifest.env SHA256SUMS postgres.dump gbrain-data.tar secrets.env config/settings.env config/sources.json \
-    config/agent-tools/market-collect; do
+    config/agent-tools/market-collect config/agent-tools/.backupignore; do
   [[ -f "$work/open/$f" ]] || die "the backup lacks $f"
 done
+for f in renderer renderer-licenses tool.d; do
+  [[ ! -e "$work/open/config/agent-tools/$f" ]] || die "the backup holds $f, which .backupignore names"
+done
+grep -q "left out of the backup, as the agent's .backupignore asks: renderer, renderer-licenses, tool.d" <<<"$out" ||
+  die "what .backupignore left out was not said: $out"
 grep -qx 'PAGES=12' "$work/open/manifest.env" && grep -qx 'CLIENTS=3' "$work/open/manifest.env" || die "the manifest lacks the counts"
 grep -qx "openai-api-key=$OPENAI" "$work/open/secrets.env" || die "the backup lacks the secrets"
 if grep -q '^backup-passphrase=' "$work/open/secrets.env"; then die "the backup holds its own passphrase"; fi
