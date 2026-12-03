@@ -94,12 +94,12 @@ fi
 
 if command -v openclaw >/dev/null; then
   workspace="${KATABRAIN_OPENCLAW_WORKSPACE:-${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}}"
-  for f in hooks/katabrain/MEMORY-CONTRACT.md hooks/katabrain/GOVERNANCE.md skills/capture/SKILL.md skills/query/SKILL.md; do
+  for f in hooks/katabrain/memory-contract/AGENTS.md hooks/katabrain/governance/AGENTS.md skills/capture/SKILL.md skills/query/SKILL.md; do
     [[ -f "$workspace/$f" ]] || { warn "$workspace/$f is missing; run katabrain-openclaw-setup"; continue; }
   done
   session_paths="$(openclaw config get hooks.internal.entries.bootstrap-extra-files.paths --json 2>/dev/null || true)"
-  if grep -qF '"hooks/katabrain/MEMORY-CONTRACT.md"' <<<"$session_paths" &&
-      grep -qF '"hooks/katabrain/GOVERNANCE.md"' <<<"$session_paths"; then
+  if grep -qF '"hooks/katabrain/memory-contract/AGENTS.md"' <<<"$session_paths" &&
+      grep -qF '"hooks/katabrain/governance/AGENTS.md"' <<<"$session_paths"; then
     pass "every session loads the memory contract and the governing-file rules"
   else
     warn "sessions do not load the memory contract and the governing-file rules; run katabrain-openclaw-setup"

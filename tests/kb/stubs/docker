@@ -215,7 +215,7 @@ case "${1:-}" in
       *"katabrain-agent-finish --accept "*) echo "${*: -1}" >> "$STUB_DIR/accepted" ;;
       *"katabrain-agent-finish"*)
         echo "[agent-finish] thin client reaches the brain"
-        echo "[agent-finish] every session now loads hooks/katabrain/MEMORY-CONTRACT.md; restart needed"
+        echo "[agent-finish] every session now loads hooks/katabrain/memory-contract/AGENTS.md; restart needed"
         ;;
       *"agent-selfcheck"*)
         if [[ -f "$STUB_DIR/agent-selfcheck" ]]; then cat "$STUB_DIR/agent-selfcheck"; else echo "[agent-selfcheck] OK: stub"; fi

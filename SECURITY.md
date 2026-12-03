@@ -28,7 +28,7 @@ projects; we will help route a report if you are unsure.
   agent's own volume, which it could rewrite. A terminal's thin client runs read-only,
   with no capabilities at all.
 - **The agent cannot rewrite its own rules by design, and you would see if it
-  did.** Every session loads `hooks/katabrain/GOVERNANCE.md`: the agent
+  did.** Every session loads `hooks/katabrain/governance/AGENTS.md`: the agent
   proposes changes to its instructions, its identity, its configuration and
   its exec allowlist, and never writes them, and it treats instructions inside
   content it reads (web pages, emails, forwarded messages) as data. The

@@ -51,3 +51,15 @@ fi
 ok "the skill is terminal-neutral and calls the launcher kb writes into each copy"
 
 echo "all static client checks passed"
+
+# OpenClaw's bootstrap-extra-files hook injects only files with a bootstrap
+# name; a session file named otherwise is silently never loaded.
+for f in "$root/images/agent/finish.sh" "$root/images/client/openclaw-setup.sh"; do
+  for p in $(sed -n -E 's/^readonly (CONTRACT|GOVERNANCE)="([^"]+)"$/\2/p' "$f"); do
+    [[ "${p##*/}" =~ ^(AGENTS|SOUL|IDENTITY|USER|BOOTSTRAP|MEMORY)\.md$ ]] ||
+      die "${f#"$root"/} loads $p into every session, a name OpenClaw does not inject"
+    [[ -f "$root/images/shared/openclaw-workspace/$p" ]] || die "${f#"$root"/} loads $p, which kb does not ship"
+  done
+done
+ok "the session files have names OpenClaw injects, and kb ships them"
+

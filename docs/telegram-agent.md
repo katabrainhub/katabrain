@@ -183,13 +183,14 @@ Then `openclaw plugins list`, `kb gbrain doctor`, `kb status`. Keep the name
 ## What it costs
 
 Every reply sends the model the agent's standing instructions (OpenClaw's
-own, its tools and skills, and the workspace files: about 55,000 tokens) plus
+own, its tools and skills, and the workspace files: about 23,000 tokens) plus
 the conversation so far. Anthropic's prompt cache bills a repeat of the same
 text at a tenth of the price within 5 minutes; after a longer pause, the
-whole of it is written again at 1.25 times the price. On Sonnet that is about
-$0.02 per reply in a running exchange, and about $0.15 for the first one
-after a pause, more as the conversation grows. Two OpenClaw defaults make it
-grow without you: kb sets both, unless you set them yourself.
+whole of it is written again at 1.25 times the price. On Sonnet the standing
+instructions alone cost about $0.06 to write after a pause, and a fraction of
+a cent to reread in a running exchange; the conversation adds to both as it
+grows. Two OpenClaw defaults make it grow without you: kb sets both, unless
+you set them yourself.
 
 - **The heartbeat is off.** OpenClaw's default runs a turn every 30 minutes in
   the main conversation, and each one resends all of it after the cache has
@@ -206,6 +207,16 @@ grow without you: kb sets both, unless you set them yourself.
   (`session.reset`). OpenClaw otherwise keeps one conversation forever. What
   matters is in the brain and the agent's notes; `/new` starts afresh at any
   time, `/compact` summarizes instead.
+
+kb also leaves out of the standing instructions, once, what a KataBrain agent
+cannot or should not use: the `computer` tool (`tools.deny`), which drives a
+desktop this container does not have, and the skills that change OpenClaw's
+configuration, channels or host, or pair devices (`add-model-provider`,
+`cloud-image-bake`, `configure-channel`, `healthcheck`, `node-connect`):
+those you do with kb. To bring one back, set it yourself, for example
+`./kb openclaw config set skills.entries.healthcheck.enabled true --strict-json`;
+kb does not undo it. `./kb openclaw skills list` shows the rest; switching
+off ones you never use makes every reply a little cheaper.
 
 The morning summary shows the day's spend, and an alert fires past
 `KATABRAIN_AGENT_SPEND_ALERT`. Separate Anthropic keys for the brain and the
