@@ -140,5 +140,5 @@ localhost); then set the two URLs to `https://…` and leave
 
 The credential stops working at once. Then drop the `COPY --from` line, the
 environment, the allowlist entry (`openclaw approvals allowlist remove`), the
-`hooks/katabrain/MEMORY-CONTRACT.md` and `hooks/katabrain/GOVERNANCE.md`
-entries of `bootstrap-extra-files`, and the KataBrain block in `AGENTS.md`.
+`hooks/katabrain/memory-contract/AGENTS.md` and
+`hooks/katabrain/governance/AGENTS.md` entries of `bootstrap-extra-files`, and the KataBrain block in `AGENTS.md`.

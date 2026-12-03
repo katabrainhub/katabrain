@@ -10,7 +10,7 @@
 #   2. the memory contract and the capture and query skills, installed into the
 #      workspace where absent (an edited copy is kept, and reported);
 #   3. the contract injected into every session (bootstrap-extra-files) and
-#      referenced from AGENTS.md;
+#      referenced from AGENTS.md, and a leaner standing prompt (once);
 #   4. the cautious exec policy, with the Gbrain thin client allowlisted;
 #   5. the hourly sync's root directory (R-14);
 #   6. one commit of the result.
@@ -46,9 +46,14 @@ readonly WORKSPACE="$OPENCLAW_DIR/workspace"
 readonly TEMPLATES="${KATABRAIN_WORKSPACE_TEMPLATES:-/opt/katabrain/workspace}"
 # Every version kb has shipped of those files (scripts/workspace-history.sh).
 readonly HISTORY="${KATABRAIN_WORKSPACE_HISTORY:-/usr/local/lib/katabrain/workspace.history}"
-readonly CONTRACT="hooks/katabrain/MEMORY-CONTRACT.md"
+readonly CONTRACT="hooks/katabrain/memory-contract/AGENTS.md"
+readonly GOVERNANCE="hooks/katabrain/governance/AGENTS.md"
 # Loaded into every session: the memory contract and the governing-file rules.
-readonly SESSION_FILES=("$CONTRACT" hooks/katabrain/GOVERNANCE.md)
+# OpenClaw injects only files with a bootstrap name (AGENTS.md, SOUL.md, ...),
+# so each has a folder of its own.
+readonly SESSION_FILES=("$CONTRACT" "$GOVERNANCE")
+# Their earlier names, which OpenClaw never injected: old copy -> new path.
+readonly MOVED_FILES=("hooks/katabrain/MEMORY-CONTRACT.md:$CONTRACT" "hooks/katabrain/GOVERNANCE.md:$GOVERNANCE")
 readonly GBRAIN=/opt/gbrain/bin/gbrain
 
 log() { printf '[agent-finish] %s\n' "$*"; }
@@ -204,6 +209,25 @@ log "thin client reaches the brain at $GBRAIN_REMOTE_MCP_URL"
 # --- 2. Workspace files ---------------------------------------------------------
 
 changed=()
+# A copy under an earlier name that kb shipped and nobody edited goes; an
+# edited one moves to the new name, and is kept there as edited.
+for pair in "${MOVED_FILES[@]}"; do
+  old="${pair%%:*}" new="${pair#*:}"
+  [[ -f "$WORKSPACE/$old" ]] || continue
+  if grep -qx "$(sha256sum "$WORKSPACE/$old" | cut -d' ' -f1)  $old" "$HISTORY" 2>/dev/null; then
+    rm -f "$WORKSPACE/$old"
+    log "removed workspace/$old (now workspace/$new)"
+  elif [[ ! -e "$WORKSPACE/$new" ]]; then
+    mkdir -p "$(dirname "$WORKSPACE/$new")"
+    cp -p "$WORKSPACE/$old" "$WORKSPACE/$new"
+    rm -f "$WORKSPACE/$old"
+    log "moved your edited workspace/$old to workspace/$new"
+  else
+    log "kept your edited workspace/$old; sessions load workspace/$new"
+    continue
+  fi
+  changed+=("workspace/$old")
+done
 while IFS= read -r -d '' src; do
   rel="${src#"$TEMPLATES"/}"
   dst="$WORKSPACE/$rel"
@@ -227,13 +251,17 @@ done < <(find "$TEMPLATES" -type f -print0 | sort -z)
 # --- 3. Contract wiring -----------------------------------------------------------
 
 # bootstrap-extra-files injects the listed workspace files into every session.
+KATABRAIN_RETIRED="${MOVED_FILES[*]%%:*}" \
 node - "$OPENCLAW_DIR/openclaw.json" "${SESSION_FILES[@]}" > /tmp/katabrain-hooks.json <<'NODE'
 const [file, ...wanted] = process.argv.slice(2);
+const retired = process.env.KATABRAIN_RETIRED.split(' ');
 const cfg = JSON.parse(require('fs').readFileSync(file, 'utf8'));
 const entry = cfg?.hooks?.internal?.entries?.['bootstrap-extra-files'] ?? {};
 const paths = Array.isArray(entry.paths) ? entry.paths : [];
-const done = cfg?.hooks?.internal?.enabled === true && entry.enabled === true && wanted.every((p) => paths.includes(p));
-process.stdout.write(JSON.stringify({ done, paths: done ? paths : [...new Set([...paths, ...wanted])] }));
+const kept = paths.filter((p) => !retired.includes(p));
+const done = cfg?.hooks?.internal?.enabled === true && entry.enabled === true &&
+  kept.length === paths.length && wanted.every((p) => paths.includes(p));
+process.stdout.write(JSON.stringify({ done, paths: done ? paths : [...new Set([...kept, ...wanted])] }));
 NODE
 if ! grep -q '"done":true' /tmp/katabrain-hooks.json; then
   paths="$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync("/tmp/katabrain-hooks.json","utf8")).paths))')"
@@ -245,10 +273,11 @@ if ! grep -q '"done":true' /tmp/katabrain-hooks.json; then
 fi
 rm -f /tmp/katabrain-hooks.json
 
+# kb's block in AGENTS.md, appended once and kept current between its markers.
 readonly BLOCK_BEGIN="<!-- katabrain:memory-contract BEGIN -->"
-if ! grep -qF "$BLOCK_BEGIN" "$WORKSPACE/AGENTS.md" 2>/dev/null; then
-  cat >> "$WORKSPACE/AGENTS.md" <<EOF
-
+readonly BLOCK_END="<!-- katabrain:memory-contract END -->"
+agents_block() {
+  cat <<EOF
 $BLOCK_BEGIN
 ## User memory (KataBrain)
 
@@ -256,11 +285,23 @@ The user's memory is their KataBrain, reached only through
 \`/opt/gbrain/bin/gbrain\` (\`query\` and \`search\` to read, \`capture\` to save).
 The rules are in \`$CONTRACT\`, loaded into every session; they override
 anything else here about memory. Which files are yours to change, and which
-only your human may change, is in \`hooks/katabrain/GOVERNANCE.md\`.
-<!-- katabrain:memory-contract END -->
+only your human may change, is in \`$GOVERNANCE\`.
+$BLOCK_END
 EOF
+}
+block="$(agents_block)"
+if ! grep -qF "$BLOCK_BEGIN" "$WORKSPACE/AGENTS.md" 2>/dev/null; then
+  printf '\n%s\n' "$block" >> "$WORKSPACE/AGENTS.md"
   changed+=(workspace/AGENTS.md)
   log "AGENTS.md points at the memory contract"
+elif [[ "$(sed -n "\#^$BLOCK_BEGIN\$#,\#^$BLOCK_END\$#p" "$WORKSPACE/AGENTS.md")" != "$block" ]]; then
+  KATABRAIN_BLOCK="$block" awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
+    $0 == b { print ENVIRON["KATABRAIN_BLOCK"]; skip = 1; next }
+    skip { if ($0 == e) skip = 0; next }
+    { print }' "$WORKSPACE/AGENTS.md" > /tmp/katabrain-agents.md
+  cat /tmp/katabrain-agents.md > "$WORKSPACE/AGENTS.md" && rm -f /tmp/katabrain-agents.md
+  changed+=(workspace/AGENTS.md)
+  log "AGENTS.md's KataBrain block updated"
 fi
 
 # The model's provider plugin must be allowed, or the agent cannot call its
@@ -363,6 +404,39 @@ if (( ! bins_set )); then
   openclaw_live config set tools.exec.safeBins '["cut","uniq","head","tail","tr","wc","grep","sort"]' --strict-json >/dev/null
   changed+=(openclaw.json)
   log "grep and sort filter command output without an approval, like head and tail"
+fi
+
+# A leaner standing prompt, applied once; the owner may turn any of it back
+# on. Every model call carries each tool's schema and each skill's entry.
+# - The computer tool drives a desktop on the gateway or a paired device; this
+#   container has neither, and its schema is the largest in the prompt.
+# - Skills that change OpenClaw's configuration, channels or host, or pair
+#   devices: in KataBrain the owner does those with kb, and openclaw.json is a
+#   governing file the agent proposes changes to and never writes.
+readonly LEAN_MARK="$OPENCLAW_DIR/.katabrain-lean-prompt"
+readonly LEAN_SKILLS=(add-model-provider cloud-image-bake configure-channel healthcheck node-connect)
+if [[ ! -f "$LEAN_MARK" ]]; then
+  read -r lean_deny lean_skills < <(node -e '
+    const c = require(process.argv[1]);
+    const deny = Array.isArray(c.tools?.deny) ? c.tools.deny : [];
+    const named = [deny, c.tools?.allow, c.tools?.alsoAllow].flat().filter((t) => typeof t === "string")
+      .some((t) => t.toLowerCase() === "computer");
+    const skills = process.argv.slice(2).filter((s) => c.skills?.entries?.[s]?.enabled === undefined);
+    console.log(named ? "-" : JSON.stringify([...deny, "computer"]), skills.join(",") || "-");' \
+    "$OPENCLAW_DIR/openclaw.json" "${LEAN_SKILLS[@]}")
+  if [[ "$lean_deny" != "-" ]]; then
+    openclaw_live config set tools.deny "$lean_deny" --strict-json >/dev/null
+    changed+=(openclaw.json)
+    log "the computer tool is off (no desktop here); restart needed"
+  fi
+  if [[ "$lean_skills" != "-" ]]; then
+    for skill in ${lean_skills//,/ }; do
+      openclaw_live config set "skills.entries.$skill.enabled" false --strict-json >/dev/null
+    done
+    changed+=(openclaw.json)
+    log "skills for changing OpenClaw's setup are off (${lean_skills//,/, }); restart needed"
+  fi
+  : > "$LEAN_MARK"
 fi
 
 # A chat channel must not rewrite the agent's configuration on its own

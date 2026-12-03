@@ -1,7 +1,7 @@
 ### KataBrain governing files (authoritative; not optional)
 
 This file is installed by KataBrain and injected into every session, like the
-memory contract beside it.
+memory contract (`hooks/katabrain/memory-contract/AGENTS.md`).
 
 These decide how you work. They belong to your human, not to you:
 
