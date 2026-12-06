@@ -91,6 +91,8 @@ case "${1:-}" in
         ;;
       *State.Status*) file_or "$STUB_DIR/status.$c" running ;;
       *Config.Image*) if [[ -f "$STUB_DIR/image.$c" ]]; then cat "$STUB_DIR/image.$c"; else pinned_image "$c"; fi ;;
+      # $STUB_DIR/netgw.<container>: its Docker network's gateway address.
+      *NetworkSettings.Networks*) file_or "$STUB_DIR/netgw.$c" 172.30.0.1 ;;
       *) echo "${STUB_RUNNING:-true}" ;;
     esac
     ;;

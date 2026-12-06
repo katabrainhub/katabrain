@@ -37,6 +37,23 @@ kb_phone_served() {
 
 kb_agent_oc() { kb_compose exec -T agent katabrain-openclaw "$@"; }
 
+# Tailscale Serve's requests reach the gateway through the published port, so
+# they arrive from the agent network's own gateway address, carrying forwarded
+# headers; the gateway refuses those (403) from a proxy it does not trust. It
+# trusts that one address, as OpenClaw trusts 127.0.0.1 for a Serve on its own
+# host: only this machine sends from there. Fails when nothing changed.
+kb_phone_trust_proxy() {
+  local ip current
+  ip="$("$KB_DOCKER" inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}' "$(kb_agent_container)" 2>/dev/null |
+    awk '{print $1}')"
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read the agent's Docker network gateway"
+  current="$(kb_agent_oc config get gateway.trustedProxies --json 2>/dev/null || true)"
+  current="${current//[[:space:]]/}"
+  [[ "$current" != "[\"$ip\"]" ]] || return 1
+  kb_agent_oc config set gateway.trustedProxies "[\"$ip\"]" --strict-json >/dev/null ||
+    die "OpenClaw did not take gateway.trustedProxies"
+}
+
 kb_agent_phone() {
   local sub="${1:-status}"
   shift || true
@@ -75,6 +92,7 @@ kb_phone_enable() {
   kb_agent_oc config set gateway.bind '"lan"' --strict-json >/dev/null || die "OpenClaw did not take gateway.bind"
   kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
     die "the agent did not come back; ./kb compose logs agent"
+  kb_phone_trust_proxy || true
   kb_agent_settle
   ok "the gateway listens on 127.0.0.1:$port of this machine"
 
@@ -113,6 +131,7 @@ kb_phone_disable() {
   KATABRAIN_PHONE_HOST="" KATABRAIN_PHONE_PORT=""
   kb_write_settings
   kb_agent_oc config set gateway.bind '"loopback"' --strict-json >/dev/null || die "OpenClaw did not take gateway.bind"
+  kb_agent_oc config unset gateway.trustedProxies >/dev/null 2>&1 || true
   kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
     die "the agent did not come back; ./kb compose logs agent"
   kb_agent_settle
