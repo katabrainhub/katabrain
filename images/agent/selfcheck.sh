@@ -439,6 +439,19 @@ if [[ -d "$OWNER_TOOLS" ]]; then
   fi
 fi
 
+# --- Google Workspace ------------------------------------------------------------
+#
+# AlphaClaw's Gmail, Calendar and Drive run gog, which the image carries; without
+# it they fail while Google still shows as connected.
+
+if [[ -f "$OPENCLAW_DIR/gogcli/credentials.json" ]]; then
+  if [[ -x /usr/local/bin/gog ]]; then
+    log "google: gog is installed"
+  else
+    note_degraded "Google is connected but gog is missing, so Gmail, Calendar and Drive fail; rebuild the agent: ./kb up"
+  fi
+fi
+
 # --- openclaw.json reviewed invariants ------------------------------------------
 #
 # A reviewed value in openclaw.json has no defender. The file is co-owned: the

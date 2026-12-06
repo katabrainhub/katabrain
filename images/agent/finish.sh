@@ -13,7 +13,8 @@
 #      referenced from AGENTS.md, and a leaner standing prompt (once);
 #   4. the cautious exec policy, with the Gbrain thin client allowlisted;
 #   5. the hourly sync's root directory (R-14);
-#   6. one commit of the result.
+#   6. generated files (charts, reports) kept out of the synced workspace;
+#   7. one commit of the result.
 #
 #     docker compose exec -T agent katabrain-agent-finish --settle
 #     docker compose exec -T agent katabrain-agent-finish --checkpoint
@@ -473,7 +474,43 @@ if ! grep -q '^ALPHACLAW_ROOT_DIR=' /data/.env 2>/dev/null; then
   log "recorded ALPHACLAW_ROOT_DIR for the hourly sync"
 fi
 
-# --- 6. Commit ----------------------------------------------------------------------------
+# --- 6. Generated files stay on this machine ---------------------------------------------
+#
+# The hourly sync pushes the workspace to GitHub. Charts, reports and other
+# generated files (images, PDFs, web pages, data exports) can hold health or
+# other personal data, and an agent may save one there even when told not to:
+# git ignores them, and any already tracked stop being synced. They stay on
+# this machine and in backups; earlier commits keep the versions they had.
+# Skills and hooks keep every file.
+
+readonly IGNORE_MARK="# KataBrain: generated files stay on this machine"
+readonly IGNORE_PATTERNS=(
+  'workspace/**/*.png' 'workspace/**/*.jpg' 'workspace/**/*.jpeg' 'workspace/**/*.gif' 'workspace/**/*.webp'
+  'workspace/**/*.svg' 'workspace/**/*.pdf' 'workspace/**/*.html' 'workspace/**/*.htm' 'workspace/**/*.csv'
+  'workspace/**/*.vl.json' 'workspace/media/' '!workspace/skills/**' '!workspace/hooks/**'
+)
+gitignore="$OPENCLAW_DIR/.gitignore"
+if ! grep -qxF "$IGNORE_MARK" "$gitignore" 2>/dev/null; then
+  # AlphaClaw's .gitignore may lack a final newline, like its .env.
+  if [[ -s "$gitignore" && "$(tail -c 1 "$gitignore")" != "" ]]; then
+    printf '\n' >> "$gitignore"
+  fi
+  printf '\n%s\n' "$IGNORE_MARK" >> "$gitignore"
+  printf '%s\n' "${IGNORE_PATTERNS[@]}" >> "$gitignore"
+  changed+=(.gitignore)
+  log "charts, reports and other generated files in the workspace stay on this machine"
+fi
+untracked=0
+while IFS= read -r path; do
+  git -C "$OPENCLAW_DIR" rm -q --cached -- "$path"
+  untracked=$((untracked + 1))
+done < <(git -C "$OPENCLAW_DIR" ls-files -ci --exclude-standard)
+if (( untracked )); then
+  changed+=("$untracked generated file(s) no longer synced")
+  log "$untracked generated file(s) no longer synced; they stay here, and in earlier commits"
+fi
+
+# --- 7. Commit ----------------------------------------------------------------------------
 
 if (( ${#changed[@]} )); then
   commit_changes "KataBrain: memory contract, skills and exec policy"
