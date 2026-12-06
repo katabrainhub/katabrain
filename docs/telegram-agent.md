@@ -164,6 +164,52 @@ A program reads what it needs at run time: the agent's provider keys are in
 `/data/.env` inside the container, and stay out of the conversation as long
 as the program does not print them.
 
+## From your phone: OpenClaw's app and Talk
+
+OpenClaw's own app (Android: **OpenClaw** on Google Play, `ai.openclaw.app`)
+talks to the agent directly, including **Talk**, a spoken conversation. It
+connects to the agent's gateway, which kb keeps inside its container.
+`kb agent phone` serves it over Tailscale; it is off by default.
+
+```sh
+./kb agent phone on      # needs Tailscale signed in here, with HTTPS certificates on
+./kb agent phone pair    # a setup code for the app; then ./kb openclaw devices approve <requestId>
+./kb agent phone off
+```
+
+- **What it opens:** the gateway is bound inside its container and published
+  on this machine's `127.0.0.1`, and Tailscale Serve gives it
+  `https://<this machine>.<tailnet>.ts.net`, which only devices signed in to
+  your tailnet reach. Never Funnel: nothing opens to the internet or your
+  router. The gateway's token and device pairing still apply.
+- **HTTPS certificates** (Tailscale admin console → DNS) put this machine's
+  tailnet name in public certificate logs; nothing becomes reachable because
+  of it.
+- **A paired phone has full control of the agent,** approvals and settings
+  included: keep a screen lock on it. The app's other permissions (SMS,
+  contacts, call log, photos) let the agent read those; grant only the
+  microphone to just talk.
+
+Talk has two modes, switched from here:
+
+```sh
+./kb agent talk realtime [--lang pt-BR|en-US|auto]   # OpenAI's realtime voice; it asks the agent when needed
+./kb agent talk local [--lang pt-BR|en-US|auto]      # the phone's speech recognition, the agent, then speech
+```
+
+- **realtime** uses `gpt-live-1`: the OpenAI key among the agent's provider
+  keys must allow the Realtime API and that model, and realtime audio is
+  billed per minute, well above text. It follows either language you speak.
+- **local** recognizes speech on the phone (offline when the phone has that
+  language downloaded) and sends the text to the agent; the gateway's speech
+  provider reads the reply (OpenAI's, with that same key), or the phone's own
+  voice when the gateway has none.
+- **`--lang`** is the recognition language; `auto` is the phone's own.
+- Both are kb's own changes to `openclaw.json`, so they wait for no review. A
+  voice or instructions you choose in the dashboard stay as you set them.
+
+To start Talk in the app: Chat, an empty draft, then the Talk button.
+
 ## Commands
 
 `./kb openclaw <command>` runs OpenClaw's CLI inside the agent, against its

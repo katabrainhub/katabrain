@@ -207,4 +207,54 @@ grep -q '^docker compose .* exec -T agent katabrain-openclaw pairing list telegr
 assert_no_secret_in_argv "$(keychain gateway-token)"
 ok "kb openclaw runs OpenClaw's CLI in the agent; kb agent token prints the gateway's token"
 
+# --- phone and talk ---------------------------------------------------------------------
+
+export KATABRAIN_TAILSCALE_BIN="$stubs/tailscale"
+out="$(kb agent phone 2>&1)" || die "phone status failed: $out"
+grep -q 'Phone access is off' <<<"$out" || die "phone access was not off by default: $out"
+printf '%s' '{"BackendState":"Running","Self":{"DNSName":"mac.tailtest.ts.net."},"CertDomains":null}' > "$STUB_DIR/tailscale-status"
+out="$(kb agent phone on 2>&1)" && die "phone access went on without HTTPS certificates: $out"
+grep -q 'HTTPS Certificates' <<<"$out" || die "the missing HTTPS certificates were not explained: $out"
+[[ ! -f "$STUB_DIR/serve" ]] || die "a refused phone on still served the gateway"
+rm "$STUB_DIR/tailscale-status"
+: > "$STUB_DIR/argv.log"
+: > "$STUB_DIR/docker-env.log"
+out="$(kb agent phone on 2>&1)" || die "phone on failed: $out"
+grep -qx 'KATABRAIN_PHONE_HOST=mac.tailtest.ts.net' "$settings" || die "the tailnet name was not recorded"
+port="$(sed -n 's/^KATABRAIN_PHONE_PORT=//p' "$settings")"
+[[ "$port" =~ ^[0-9]+$ ]] || die "no gateway port was recorded: $port"
+grep -q 'exec -T agent katabrain-openclaw config set gateway.bind "lan" --strict-json' "$STUB_DIR/argv.log" ||
+  die "the gateway was not bound for the published port"
+grep -qx "phone-port=$port" "$STUB_DIR/docker-env.log" || die "Compose did not get the gateway's port"
+grep -q 'katabrain-agent-finish --settle' "$STUB_DIR/argv.log" || die "kb's own config change was not settled"
+[[ "$(cat "$STUB_DIR/serve")" == "http://127.0.0.1:$port" ]] || die "Tailscale Serve does not point at the gateway: $(cat "$STUB_DIR/serve")"
+! grep -qi funnel "$STUB_DIR/argv.log" || die "phone access used Funnel"
+grep -q 'https://mac.tailtest.ts.net reaches the gateway' <<<"$out" || die "the address was not given: $out"
+ok "phone on needs Tailscale's HTTPS, binds and publishes the gateway on loopback, and serves it to the tailnet only"
+
+out="$(kb agent phone pair 2>&1)" || die "phone pair failed: $out"
+grep -q 'exec -T agent katabrain-openclaw qr --url wss://mac.tailtest.ts.net$' "$STUB_DIR/argv.log" ||
+  die "the setup code was not made for the tailnet address: $(grep ' qr' "$STUB_DIR/argv.log" | tail -1)"
+ok "phone pair makes a setup code for the tailnet address"
+
+: > "$STUB_DIR/argv.log"
+out="$(kb agent talk realtime --lang pt-BR 2>&1)" || die "talk realtime failed: $out"
+for want in 'talk.realtime.mode "realtime"' 'talk.realtime.transport "gateway-relay"' 'talk.realtime.provider "openai"' \
+    'talk.realtime.brain "agent-consult"' 'talk.realtime.providers.openai.model "gpt-live-1"' 'talk.speechLocale "pt-BR"'; do
+  grep -qF "katabrain-openclaw config set $want --strict-json" "$STUB_DIR/argv.log" || die "talk realtime did not set $want"
+done
+: > "$STUB_DIR/argv.log"
+out="$(kb agent talk local --lang auto 2>&1)" || die "talk local failed: $out"
+grep -qF 'config set talk.realtime.mode "stt-tts"' "$STUB_DIR/argv.log" || die "talk local did not choose the phone's speech"
+grep -qF 'config unset talk.speechLocale' "$STUB_DIR/argv.log" || die "--lang auto did not return to the phone's language"
+out="$(kb agent talk local --lang 'pt"BR' 2>&1)" && die "a malformed language was accepted: $out"
+ok "talk switches between realtime and the phone's speech, with the language, as kb's own change"
+
+: > "$STUB_DIR/argv.log"
+out="$(kb agent phone off 2>&1)" || die "phone off failed: $out"
+[[ ! -f "$STUB_DIR/serve" ]] || die "Tailscale still serves the gateway"
+grep -q 'katabrain-openclaw config set gateway.bind "loopback" --strict-json' "$STUB_DIR/argv.log" || die "the gateway was not closed"
+grep -qx 'KATABRAIN_PHONE_HOST=' "$settings" && grep -qx 'KATABRAIN_PHONE_PORT=' "$settings" || die "the settings still name the phone route"
+ok "phone off stops Serve, closes the gateway and clears the settings"
+
 echo "all agent checks passed"

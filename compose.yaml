@@ -214,6 +214,9 @@ services:
       - ${KATABRAIN_AGENT_TOOLS_DIR:?run through ./kb}:/opt/owner-tools:ro
     ports:
       - "127.0.0.1:${KATABRAIN_AGENT_PORT:-3000}:3000"
+      # The gateway, for `kb agent phone`. Off, it stays bound to the
+      # container's loopback, so this port (0: any free one) answers nothing.
+      - "127.0.0.1:${KATABRAIN_PHONE_PORT:-0}:18789"
     # OpenClaw 2026.10's gateway settles near 2 GB (its worker threads and the
     # agent's memory index), plus spikes from the dashboard's subprocesses. The
     # cap restarts the container rather than push the host into swap; kb's

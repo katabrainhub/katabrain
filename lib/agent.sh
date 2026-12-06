@@ -25,7 +25,9 @@ kb_cmd_agent() {
     token) kb_agent_token "$@" ;;
     review) kb_agent_review "$@" ;;
     tools) kb_agent_tools "$@" ;;
-    *) die "usage: ./kb agent pair | finish | review | tools | password | token" ;;
+    phone) kb_agent_phone "$@" ;;
+    talk) kb_agent_talk "$@" ;;
+    *) die "usage: ./kb agent pair | finish | review | tools | phone | talk | password | token" ;;
   esac
 }
 
