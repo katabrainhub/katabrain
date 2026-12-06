@@ -43,8 +43,9 @@ anything.
 
 ## Keep the passphrase
 
-The first backup creates the recovery passphrase and keeps it in your keychain
-(or keyring). On this machine you never type it. **To restore on another
+The first backup creates the recovery passphrase and keeps it with the other
+secrets: your keychain, your keyring, or a file only you can read. On this
+machine you never type it. **To restore on another
 machine you need it**, so put it in your password manager now:
 
 ```sh
@@ -52,7 +53,9 @@ machine you need it**, so put it in your password manager now:
 ```
 
 It is never rotated: every backup already written needs it. It is not inside
-the backups either, since it opens them.
+the backups either, since it opens them. `./kb uninstall` keeps it while
+backups remain, and `./kb backup key` still prints it afterwards; a new
+`./kb setup` on this machine uses it, so `./kb restore` opens those backups.
 
 ## Prove a backup restores
 
