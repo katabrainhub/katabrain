@@ -32,6 +32,8 @@ case "$image" in
     args+=(--build-arg "NODE_VERSION=$NODE_VERSION" --build-arg "NODE_DIGEST=$NODE_DIGEST")
     args+=(--build-arg "GBRAIN_VERSION=$GBRAIN_VERSION" --build-arg "GBRAIN_COMMIT=$GBRAIN_COMMIT")
     args+=(--build-arg "ALPHACLAW_VERSION=$ALPHACLAW_VERSION" --build-arg "OPENCLAW_VERSION=$OPENCLAW_VERSION")
+    args+=(--build-arg "GOG_VERSION=$GOG_VERSION" --build-arg "GOG_SHA256_AMD64=$GOG_SHA256_AMD64")
+    args+=(--build-arg "GOG_SHA256_ARM64=$GOG_SHA256_ARM64")
     args+=(--build-context "client=$client")
     args+=(--build-context "shared=$root/images/shared")
     ;;

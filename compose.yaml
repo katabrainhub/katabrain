@@ -171,6 +171,9 @@ services:
         GBRAIN_COMMIT: ${GBRAIN_COMMIT:?}
         ALPHACLAW_VERSION: ${ALPHACLAW_VERSION:?}
         OPENCLAW_VERSION: ${OPENCLAW_VERSION:?}
+        GOG_VERSION: ${GOG_VERSION:?}
+        GOG_SHA256_AMD64: ${GOG_SHA256_AMD64:?}
+        GOG_SHA256_ARM64: ${GOG_SHA256_ARM64:?}
     pull_policy: never
     labels:
       io.katabrain.kb: "1"

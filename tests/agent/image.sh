@@ -37,6 +37,12 @@ if grep '^plugin @openclaw/' <<<"$versions" | grep -vq " $OPENCLAW_VERSION\$"; t
 fi
 ok "AlphaClaw $ALPHACLAW_VERSION with OpenClaw $OPENCLAW_VERSION, its bundled plugins at the same version"
 
+# AlphaClaw downloads gog into /usr/local/bin at boot when it is missing, which
+# the non-root agent cannot do: the image carries it, root-owned.
+[[ "$(in_image 'gog --version' | cut -d' ' -f1)" == "v$GOG_VERSION" ]] || die "gog is not $GOG_VERSION"
+[[ "$(in_image 'stat -c "%U %a" "$(command -v gog)"')" == "root 755" ]] || die "gog is not root-owned 0755"
+ok "gog $GOG_VERSION in /usr/local/bin, which the agent can run and not change"
+
 # AlphaClaw's dashboard has an Update button that, outside a container, runs
 # `npm install @chrysb/alphaclaw@latest` in place: unpinned code, and OpenClaw
 # migrations of /data that the pinned image cannot read back. In a container

@@ -123,6 +123,11 @@ while you are logged out.
   `./kb gbrain` instead.
 - Its workspace repository holds no secrets: AlphaClaw keeps provider keys and
   the bot token in the agent's own volume.
+- Generated files stay on this machine: images, PDFs, web pages, CSV files and
+  chart specs in the workspace (outside its skills and hooks), and anything in
+  `workspace/media/`, are left out of the hourly sync, since charts and reports
+  can hold health or other personal data. They are in the agent's volume and
+  its backups.
 - It runs as its own user, `agent`, without capabilities: the container
   starts as root only to hand the agent its volume and install its hourly
   jobs. Nothing in the image is writable by it, so OpenClaw can offer
@@ -275,9 +280,9 @@ you review it.
 ## Upstream issues kb works around
 
 With the pinned AlphaClaw 0.9.37 and OpenClaw 2026.10.2, a fresh onboarding
-(through kb or AlphaClaw's own web wizard) runs into three problems. kb
-handles each; they are listed so a release that fixes them can drop the
-workaround.
+(through kb or AlphaClaw's own web wizard) runs into three problems, and a
+fourth breaks Google Workspace. kb handles each; they are listed so a release
+that fixes them can drop the workaround.
 
 - **Onboarding fails with `AUTH_PROFILE_MIGRATION_REQUIRED`.** AlphaClaw saves
   the model key into the agent's SQLite credential store if it exists, and
@@ -291,6 +296,11 @@ workaround.
 - **The onboarding command line, with the model key and gateway token, is
   written to the container log.** kb recreates the agent container right after
   onboarding, which discards that log; the agent's volume is kept.
+- **gog, the Google Workspace CLI, is downloaded at every boot into
+  `/usr/local/bin`,** which only a root agent can write, so a non-root agent
+  is left without Gmail, Calendar and Drive. The image carries gog at the
+  version AlphaClaw asks for (`GOG_VERSION` in `versions.env`), checked
+  against its release digest; the self-check reports it missing.
 
 ## Already running AlphaClaw or OpenClaw?
 

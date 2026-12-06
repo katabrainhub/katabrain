@@ -19,6 +19,9 @@ ARG GBRAIN_VERSION
 ARG GBRAIN_COMMIT
 ARG ALPHACLAW_VERSION
 ARG OPENCLAW_VERSION
+ARG GOG_VERSION
+ARG GOG_SHA256_AMD64
+ARG GOG_SHA256_ARM64
 
 LABEL org.opencontainers.image.title="KataBrain agent (AlphaClaw)" \
       org.opencontainers.image.source="https://github.com/katabrainhub/katabrain" \
@@ -34,6 +37,27 @@ LABEL org.opencontainers.image.title="KataBrain agent (AlphaClaw)" \
 RUN apt-get update \
     && apt-get install -y git curl procps python3 make g++ cron tini \
     && rm -rf /var/lib/apt/lists/*
+
+# gog, the Google Workspace CLI behind AlphaClaw's Gmail, Calendar and Drive.
+# AlphaClaw downloads it into /usr/local/bin at boot when it is missing, which
+# only a root agent can do: here it is checked against its release digest and
+# installed root-owned, so the agent runs it and cannot change it.
+RUN test -n "${GOG_VERSION}" && test -n "${GOG_SHA256_AMD64}" && test -n "${GOG_SHA256_ARM64}" \
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+         amd64) sum="${GOG_SHA256_AMD64}" ;; \
+         arm64) sum="${GOG_SHA256_ARM64}" ;; \
+         *) echo "no gog build for $arch" >&2; exit 1 ;; \
+       esac \
+    && mkdir /tmp/gog \
+    && curl -fsSL -o /tmp/gog/gog.tar.gz \
+         "https://github.com/steipete/gogcli/releases/download/v${GOG_VERSION}/gogcli_${GOG_VERSION}_linux_${arch}.tar.gz" \
+    && printf '%s  %s\n' "$sum" /tmp/gog/gog.tar.gz > /tmp/gog/sha256 \
+    && sha256sum -c /tmp/gog/sha256 \
+    && tar -xzf /tmp/gog/gog.tar.gz -C /tmp/gog \
+    && install -o root -g root -m 0755 /tmp/gog/gog /usr/local/bin/gog \
+    && rm -rf /tmp/gog \
+    && gog --version
 
 WORKDIR /app
 
