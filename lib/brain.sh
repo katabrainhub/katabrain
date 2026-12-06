@@ -181,6 +181,8 @@ kb_cmd_uninstall() {
   for entry in "$KB_CONFIG_DIR"/* "$KB_CONFIG_DIR"/.[!.]*; do
     [[ -e "$entry" ]] || continue
     [[ "$entry" == "$backups" || "$entry" == "$tools" ]] && continue
+    # The file store keeps that passphrase here; the other secrets in it are gone.
+    [[ "$entry" == "$KB_SECRET_FILE_DIR" ]] && (( kept_passphrase )) && continue
     rm -rf "$entry"
   done
   rmdir "$KB_CONFIG_DIR" 2>/dev/null || true

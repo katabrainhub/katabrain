@@ -327,7 +327,13 @@ kb_backup_list() {
 }
 
 kb_backup_key() {
-  kb_load_settings
+  # After `kb uninstall` the settings are gone, and the passphrase stays for the
+  # backups it kept: in the keychain or keyring, or in the file store's folder.
+  if [[ -f "$KB_SETTINGS" ]]; then
+    kb_load_settings
+  elif [[ -f "$(kb_secret_file "$KB_KEYCHAIN_SERVICE" backup-passphrase)" ]]; then
+    KATABRAIN_KEYSTORE=file
+  fi
   kb_require_secret_store
   secret_get backup-passphrase || die "no backup yet, so no passphrase: ./kb backup"
   printf '\n'
