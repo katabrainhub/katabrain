@@ -340,6 +340,22 @@ perms="$(ls -l "$secret_dir/openai-api-key" | cut -c1-10)$(ls -ld "$secret_dir" 
 grep -qx 'KATABRAIN_KEYSTORE=file' "$work/config-file/settings.env" || die "the store choice was not recorded"
 ok "without a keyring, secrets go to files only you can read, and the choice is recorded"
 
+# Uninstalling it keeps the passphrase for the backups it keeps, and `kb backup
+# key` still prints it with the settings gone (no store named: kb finds it).
+mkdir -p "$work/config-file/backups"
+printf 'a backup\n' > "$work/config-file/backups/katabrain-kbfile-20260101T000000Z.kbbackup"
+printf 'passphrase-TESTONLY' > "$secret_dir/backup-passphrase"
+chmod 0600 "$secret_dir/backup-passphrase"
+out="$(printf 'kbfile\n' | env KATABRAIN_INSTANCE=kbfile KATABRAIN_CONFIG_DIR="$work/config-file" NO_COLOR=1 \
+  KATABRAIN_KEYSTORE=file KATABRAIN_CURL_BIN="$stubs/curl" KATABRAIN_DOCKER_BIN="$stubs/docker" KATABRAIN_PORT=3998 \
+  "$root/kb" uninstall 2>&1)" || die "uninstall with the file store failed: $out"
+[[ "$(ls "$secret_dir")" == backup-passphrase ]] || die "the file store after uninstall holds: $(ls "$secret_dir" | tr '\n' ' ')"
+[[ ! -e "$work/config-file/settings.env" ]] || die "uninstall left the file store instance's settings"
+key="$(env KATABRAIN_INSTANCE=kbfile KATABRAIN_CONFIG_DIR="$work/config-file" NO_COLOR=1 "$root/kb" backup key 2>&1)" ||
+  die "kb backup key failed after uninstall: $key"
+[[ "$key" == passphrase-TESTONLY ]] || die "kb backup key after uninstall printed something else"
+ok "uninstall keeps the file store's passphrase for the kept backups, and kb backup key still prints it"
+
 # libsecret: a Linux desktop. Values reach secret-tool on stdin only.
 : > "$STUB_DIR/argv.log"
 out="$(answers | env KATABRAIN_INSTANCE=kblib KATABRAIN_CONFIG_DIR="$work/config-lib" NO_COLOR=1 \
