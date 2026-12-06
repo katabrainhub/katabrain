@@ -57,6 +57,8 @@ kb_agent_up() {
 
   kb_agent_onboard
   kb_agent_finish
+  # Docker may have given the agent's network another address since.
+  if kb_phone_on && kb_phone_trust_proxy; then kb_agent_settle; fi
 }
 
 # 1. The agent's own credential, like a terminal's: revocable on its own, and

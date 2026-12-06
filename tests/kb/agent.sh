@@ -226,6 +226,8 @@ port="$(sed -n 's/^KATABRAIN_PHONE_PORT=//p' "$settings")"
 grep -q 'exec -T agent katabrain-openclaw config set gateway.bind "lan" --strict-json' "$STUB_DIR/argv.log" ||
   die "the gateway was not bound for the published port"
 grep -qx "phone-port=$port" "$STUB_DIR/docker-env.log" || die "Compose did not get the gateway's port"
+grep -qF 'katabrain-openclaw config set gateway.trustedProxies ["172.30.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
+  die "the gateway does not trust the Docker network's gateway, where Tailscale Serve's requests come from"
 grep -q 'katabrain-agent-finish --settle' "$STUB_DIR/argv.log" || die "kb's own config change was not settled"
 [[ "$(cat "$STUB_DIR/serve")" == "http://127.0.0.1:$port" ]] || die "Tailscale Serve does not point at the gateway: $(cat "$STUB_DIR/serve")"
 ! grep -qi funnel "$STUB_DIR/argv.log" || die "phone access used Funnel"
@@ -236,6 +238,15 @@ out="$(kb agent phone pair 2>&1)" || die "phone pair failed: $out"
 grep -q 'exec -T agent katabrain-openclaw qr --url wss://mac.tailtest.ts.net$' "$STUB_DIR/argv.log" ||
   die "the setup code was not made for the tailnet address: $(grep ' qr' "$STUB_DIR/argv.log" | tail -1)"
 ok "phone pair makes a setup code for the tailnet address"
+
+# kb up refreshes the trusted address when Docker gave the network another one.
+printf '172.31.0.1' > "$STUB_DIR/netgw.kbagent-agent-1"
+: > "$STUB_DIR/argv.log"
+kb up >/dev/null 2>&1 || die "kb up with phone access on failed"
+grep -qF 'config set gateway.trustedProxies ["172.31.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
+  die "kb up did not follow the network's new gateway address"
+rm "$STUB_DIR/netgw.kbagent-agent-1"
+ok "kb up keeps the trusted proxy on the agent network's current gateway"
 
 : > "$STUB_DIR/argv.log"
 out="$(kb agent talk realtime --lang pt-BR 2>&1)" || die "talk realtime failed: $out"
@@ -254,6 +265,7 @@ ok "talk switches between realtime and the phone's speech, with the language, as
 out="$(kb agent phone off 2>&1)" || die "phone off failed: $out"
 [[ ! -f "$STUB_DIR/serve" ]] || die "Tailscale still serves the gateway"
 grep -q 'katabrain-openclaw config set gateway.bind "loopback" --strict-json' "$STUB_DIR/argv.log" || die "the gateway was not closed"
+grep -q 'katabrain-openclaw config unset gateway.trustedProxies' "$STUB_DIR/argv.log" || die "the trusted proxy stayed"
 grep -qx 'KATABRAIN_PHONE_HOST=' "$settings" && grep -qx 'KATABRAIN_PHONE_PORT=' "$settings" || die "the settings still name the phone route"
 ok "phone off stops Serve, closes the gateway and clears the settings"
 

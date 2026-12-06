@@ -181,7 +181,10 @@ connects to the agent's gateway, which kb keeps inside its container.
   on this machine's `127.0.0.1`, and Tailscale Serve gives it
   `https://<this machine>.<tailnet>.ts.net`, which only devices signed in to
   your tailnet reach. Never Funnel: nothing opens to the internet or your
-  router. The gateway's token and device pairing still apply.
+  router. The gateway's token and device pairing still apply. The gateway
+  trusts forwarded headers only from the agent network's own gateway address,
+  where Serve's requests arrive (OpenClaw's same-host Serve setup trusts
+  `127.0.0.1` the same way); `kb up` keeps that address current.
 - **HTTPS certificates** (Tailscale admin console → DNS) put this machine's
   tailnet name in public certificate logs; nothing becomes reachable because
   of it.
