@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#
+# Stand-in for the tailscale CLI. It records its arguments to $STUB_DIR/argv.log.
+# `status --json` prints $STUB_DIR/tailscale-status, or a node signed in with
+# HTTPS certificates on; Serve's one route lives in $STUB_DIR/serve.
+
+set -Eeuo pipefail
+
+printf 'tailscale %s\n' "$*" >> "$STUB_DIR/argv.log"
+
+case "$*" in
+  "status --json")
+    if [[ -f "$STUB_DIR/tailscale-status" ]]; then cat "$STUB_DIR/tailscale-status"; else
+      echo '{"BackendState":"Running","Self":{"DNSName":"mac.tailtest.ts.net."},"CertDomains":["mac.tailtest.ts.net"]}'
+    fi
+    ;;
+  "serve status --json")
+    if [[ -f "$STUB_DIR/serve" ]]; then
+      printf '{"Web":{"mac.tailtest.ts.net:443":{"Handlers":{"/":{"Proxy":"%s"}}}}}\n' "$(cat "$STUB_DIR/serve")"
+    else echo '{}'; fi
+    ;;
+  "serve --bg --https=443 "*) echo "${*: -1}" > "$STUB_DIR/serve" ;;
+  "serve --https=443 off") rm -f "$STUB_DIR/serve" ;;
+  *) echo "tailscale stub: unexpected $*" >&2; exit 1 ;;
+esac

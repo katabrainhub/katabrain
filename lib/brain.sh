@@ -142,6 +142,11 @@ kb_cmd_uninstall() {
     [[ "$(ask "Type the instance name, $KB_INSTANCE, to remove it")" == "$KB_INSTANCE" ]] || die "nothing removed"
   fi
 
+  if kb_phone_on && [[ -n "$(kb_phone_served "$KATABRAIN_PHONE_HOST")" ]]; then
+    kb_tailscale serve --https="$KB_PHONE_SERVE_PORT" off >/dev/null 2>&1 ||
+      warn "tailscale serve could not stop; run: tailscale serve --https=$KB_PHONE_SERVE_PORT off"
+  fi
+
   step "Stopping and removing the containers and volumes"
   KATABRAIN_AGENT=yes KB_WITH_TUNNEL=1 kb_compose down --volumes --remove-orphans >/dev/null 2>&1 ||
     die "Docker could not remove the containers; nothing else was removed"
