@@ -225,8 +225,16 @@ case "${1:-}" in
         ;;
       *"katabrain-agent-pair list"*) [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
       *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
-      # OpenClaw's config: every key reads as unset.
-      *"katabrain-openclaw config get "*) exit 1 ;;
+      # OpenClaw's config: $STUB_DIR/config.<key> when present, else unset.
+      *"katabrain-openclaw config get "*)
+        k="$(sed -E 's/.*config get ([^ ]+).*/\1/' <<<"$*")"
+        [[ -f "$STUB_DIR/config.$k" ]] || exit 1
+        cat "$STUB_DIR/config.$k"; exit 0 ;;
+      # Sessions: $STUB_DIR/sessions lists them; describe and reset answer for any key.
+      *"katabrain-openclaw sessions --json"*)
+        file_or "$STUB_DIR/sessions" '{"sessions":[{"key":"agent:main:main"},{"key":"agent:main:node-abc"}]}'; exit 0 ;;
+      *"katabrain-openclaw gateway call sessions.describe "*) echo '{"entry":{"sessionId":"sid-1"}}'; exit 0 ;;
+      *"katabrain-openclaw gateway call sessions.reset "*) echo '{"ok":true}'; exit 0 ;;
     esac
     ;;
   # $STUB_DIR/mem.<container> is the memory use `docker stats` reports.

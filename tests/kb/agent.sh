@@ -239,14 +239,21 @@ grep -q 'exec -T agent katabrain-openclaw qr --url wss://mac.tailtest.ts.net$' "
   die "the setup code was not made for the tailnet address: $(grep ' qr' "$STUB_DIR/argv.log" | tail -1)"
 ok "phone pair makes a setup code for the tailnet address"
 
-# kb up refreshes the trusted address when Docker gave the network another one.
+# kb up adds the network's new gateway address when Docker gave it another one,
+# beside what is there (AlphaClaw's 127.0.0.1), and leaves a right list alone.
 printf '172.31.0.1' > "$STUB_DIR/netgw.kbagent-agent-1"
+printf '["127.0.0.1"]' > "$STUB_DIR/config.gateway.trustedProxies"
 : > "$STUB_DIR/argv.log"
 kb up >/dev/null 2>&1 || die "kb up with phone access on failed"
-grep -qF 'config set gateway.trustedProxies ["172.31.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
-  die "kb up did not follow the network's new gateway address"
+grep -qF 'config set gateway.trustedProxies ["127.0.0.1","172.31.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
+  die "kb up did not add the network's new gateway beside AlphaClaw's entry: $(grep trustedProxies "$STUB_DIR/argv.log" | tail -1)"
+printf '["127.0.0.1","172.31.0.1"]' > "$STUB_DIR/config.gateway.trustedProxies"
+: > "$STUB_DIR/argv.log"
+kb up >/dev/null 2>&1 || die "kb up with phone access on failed"
+! grep -q 'config set gateway.trustedProxies' "$STUB_DIR/argv.log" || die "kb up rewrote a trusted-proxy list that was already right"
 rm "$STUB_DIR/netgw.kbagent-agent-1"
-ok "kb up keeps the trusted proxy on the agent network's current gateway"
+printf '["127.0.0.1","172.30.0.1"]' > "$STUB_DIR/config.gateway.trustedProxies"
+ok "kb up keeps the agent network's current gateway trusted, beside AlphaClaw's own entry"
 
 : > "$STUB_DIR/argv.log"
 out="$(kb agent talk realtime --lang pt-BR 2>&1)" || die "talk realtime failed: $out"
@@ -262,10 +269,20 @@ out="$(kb agent talk local --lang 'pt"BR' 2>&1)" && die "a malformed language wa
 ok "talk switches between realtime and the phone's speech, with the language, as kb's own change"
 
 : > "$STUB_DIR/argv.log"
+out="$(kb agent talk reset 2>&1)" || die "talk reset failed: $out"
+grep -qF 'gateway call sessions.reset --params {"key":"agent:main:node-abc","expectedSessionId":"sid-1"}' "$STUB_DIR/argv.log" ||
+  die "talk reset did not reset the phone's conversation at its current session"
+! grep -q 'sessions.reset --params {"key":"agent:main:main"' "$STUB_DIR/argv.log" || die "talk reset touched the main conversation"
+grep -q '1 phone conversation(s) start afresh' <<<"$out" || die "talk reset did not report: $out"
+ok "talk reset starts each phone's conversation afresh, and nothing else"
+
+: > "$STUB_DIR/argv.log"
 out="$(kb agent phone off 2>&1)" || die "phone off failed: $out"
 [[ ! -f "$STUB_DIR/serve" ]] || die "Tailscale still serves the gateway"
 grep -q 'katabrain-openclaw config set gateway.bind "loopback" --strict-json' "$STUB_DIR/argv.log" || die "the gateway was not closed"
-grep -q 'katabrain-openclaw config unset gateway.trustedProxies' "$STUB_DIR/argv.log" || die "the trusted proxy stayed"
+grep -qF 'katabrain-openclaw config set gateway.trustedProxies ["127.0.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
+  die "phone off did not take only kb's address out of the trusted proxies"
+rm -f "$STUB_DIR/config.gateway.trustedProxies"
 grep -qx 'KATABRAIN_PHONE_HOST=' "$settings" && grep -qx 'KATABRAIN_PHONE_PORT=' "$settings" || die "the settings still name the phone route"
 ok "phone off stops Serve, closes the gateway and clears the settings"
 

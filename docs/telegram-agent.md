@@ -184,7 +184,8 @@ connects to the agent's gateway, which kb keeps inside its container.
   router. The gateway's token and device pairing still apply. The gateway
   trusts forwarded headers only from the agent network's own gateway address,
   where Serve's requests arrive (OpenClaw's same-host Serve setup trusts
-  `127.0.0.1` the same way); `kb up` keeps that address current.
+  `127.0.0.1` the same way); `kb up` keeps that address current, beside the
+  `127.0.0.1` AlphaClaw adds for its own dashboard.
 - **HTTPS certificates** (Tailscale admin console → DNS) put this machine's
   tailnet name in public certificate logs; nothing becomes reachable because
   of it.
@@ -208,6 +209,17 @@ Talk has two modes, switched from here:
   provider reads the reply (OpenAI's, with that same key), or the phone's own
   voice when the gateway has none.
 - **`--lang`** is the recognition language; `auto` is the phone's own.
+- **Talk, both modes, runs in the phone's own conversation with the agent**,
+  not the one the app's Chat shows, so `/new` in Chat does not reset it.
+  `./kb agent talk reset` starts every phone's conversation afresh.
+- **With OpenClaw 2026.10.2, realtime breaks that conversation** after its
+  first hand-off to the agent: OpenClaw keeps a system update from each
+  hand-off whose prompt it later drops, and Anthropic refuses the next request
+  ("Message ordering conflict", or "The AI service couldn't accept this
+  request"), local mode included, until `./kb agent talk reset`. OpenClaw fixed
+  it in 2026.10.35 and 2026.11.12
+  ([#171227](https://github.com/openclaw/openclaw/issues/171227)); AlphaClaw's
+  next release brings it. Until then use local mode, which works on its own.
 - Both are kb's own changes to `openclaw.json`, so they wait for no review. A
   voice or instructions you choose in the dashboard stay as you set them.
 
