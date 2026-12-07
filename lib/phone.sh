@@ -36,22 +36,47 @@ kb_phone_served() {
 }
 
 kb_agent_oc() { kb_compose exec -T agent katabrain-openclaw "$@"; }
+# Its JSON output alone: the agent's database notes ([state/...]) dropped.
+kb_agent_oc_json() { kb_agent_oc "$@" 2>/dev/null | grep -v '^\[state/' || true; }
+
+# The agent network's own gateway address (Docker's bridge).
+kb_phone_proxy_ip() {
+  "$KB_DOCKER" inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}' "$(kb_agent_container)" 2>/dev/null |
+    awk '{print $1}'
+}
 
 # Tailscale Serve's requests reach the gateway through the published port, so
 # they arrive from the agent network's own gateway address, carrying forwarded
 # headers; the gateway refuses those (403) from a proxy it does not trust. It
 # trusts that one address, as OpenClaw trusts 127.0.0.1 for a Serve on its own
-# host: only this machine sends from there. Fails when nothing changed.
+# host: only this machine sends from there. It is added beside the others
+# (AlphaClaw adds 127.0.0.1 for its own dashboard proxy). Fails when it is
+# already there.
 kb_phone_trust_proxy() {
-  local ip current
-  ip="$("$KB_DOCKER" inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}' "$(kb_agent_container)" 2>/dev/null |
-    awk '{print $1}')"
+  local ip current list
+  ip="$(kb_phone_proxy_ip)"
   [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read the agent's Docker network gateway"
-  current="$(kb_agent_oc config get gateway.trustedProxies --json 2>/dev/null || true)"
-  current="${current//[[:space:]]/}"
-  [[ "$current" != "[\"$ip\"]" ]] || return 1
-  kb_agent_oc config set gateway.trustedProxies "[\"$ip\"]" --strict-json >/dev/null ||
+  current="$(kb_agent_oc_json config get gateway.trustedProxies --json)"
+  [[ -n "$current" ]] || current='[]'
+  list="$(printf '%s' "$current" | kb_jq -c --arg ip "$ip" '(. // []) | if index([$ip]) then empty else . + [$ip] end')" ||
+    die "could not read gateway.trustedProxies"
+  [[ -n "$list" ]] || return 1
+  kb_agent_oc config set gateway.trustedProxies "$list" --strict-json >/dev/null ||
     die "OpenClaw did not take gateway.trustedProxies"
+}
+
+# Takes the agent network's address back out; what others added stays.
+kb_phone_untrust_proxy() {
+  local ip current list
+  ip="$(kb_phone_proxy_ip)"
+  current="$(kb_agent_oc_json config get gateway.trustedProxies --json)"
+  [[ -n "$current" ]] || return 0
+  list="$(printf '%s' "$current" | kb_jq -c --arg ip "$ip" '(. // []) | map(select(. != $ip))')" || return 0
+  if [[ "$list" == "[]" ]]; then
+    kb_agent_oc config unset gateway.trustedProxies >/dev/null 2>&1 || true
+  else
+    kb_agent_oc config set gateway.trustedProxies "$list" --strict-json >/dev/null 2>&1 || true
+  fi
 }
 
 kb_agent_phone() {
@@ -131,7 +156,7 @@ kb_phone_disable() {
   KATABRAIN_PHONE_HOST="" KATABRAIN_PHONE_PORT=""
   kb_write_settings
   kb_agent_oc config set gateway.bind '"loopback"' --strict-json >/dev/null || die "OpenClaw did not take gateway.bind"
-  kb_agent_oc config unset gateway.trustedProxies >/dev/null 2>&1 || true
+  kb_phone_untrust_proxy
   kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
     die "the agent did not come back; ./kb compose logs agent"
   kb_agent_settle
@@ -155,7 +180,7 @@ kb_phone_status() {
   next "./kb agent phone pair  for another phone; ./kb agent talk  for Talk mode"
 }
 
-# kb agent talk [status | realtime | local] [--lang pt-BR | en-US | auto]
+# kb agent talk [status | realtime | local | reset] [--lang pt-BR | en-US | auto]
 #   realtime  OpenAI's realtime voice (gpt-live-1) through the gateway, which
 #             consults the agent for anything beyond conversation;
 #   local     the phone's own speech recognition, the agent's reply as text,
@@ -168,8 +193,8 @@ kb_agent_talk() {
   shift || true
   while (( $# )); do
     case "$1" in
-      --lang) [[ $# -ge 2 ]] || die "usage: ./kb agent talk [status | realtime | local] [--lang pt-BR|en-US|auto]"; lang="$2"; shift 2 ;;
-      *) die "usage: ./kb agent talk [status | realtime | local] [--lang pt-BR|en-US|auto]" ;;
+      --lang) [[ $# -ge 2 ]] || die "usage: ./kb agent talk [status | realtime | local | reset] [--lang pt-BR|en-US|auto]"; lang="$2"; shift 2 ;;
+      *) die "usage: ./kb agent talk [status | realtime | local | reset] [--lang pt-BR|en-US|auto]" ;;
     esac
   done
   [[ -z "$lang" || "$lang" == auto || "$lang" =~ ^[a-z]{2,3}(-[A-Z]{2})?$ ]] ||
@@ -180,8 +205,34 @@ kb_agent_talk() {
   case "$sub" in
     status) [[ -z "$lang" ]] || die "usage: ./kb agent talk status"; kb_talk_status ;;
     realtime|local) kb_talk_set "$sub" "$lang" ;;
-    *) die "usage: ./kb agent talk [status | realtime | local] [--lang pt-BR|en-US|auto]" ;;
+    reset) [[ -z "$lang" ]] || die "usage: ./kb agent talk reset"; kb_talk_reset ;;
+    *) die "usage: ./kb agent talk [status | realtime | local | reset] [--lang pt-BR|en-US|auto]" ;;
   esac
+}
+
+# Every paired phone has its own conversation with the agent
+# (agent:main:node-<id>); Talk, both modes, runs there, not in the app's Chat.
+# A reset starts it afresh in place, as /new would inside it, so the phone
+# stays bound to it.
+kb_talk_reset() {
+  local keys key sid n=0
+  step "Starting the phones' conversations afresh"
+  keys="$(kb_agent_oc_json sessions --json | kb_jq -r '(.sessions // .)[] | .key | select(startswith("agent:main:node-"))' 2>/dev/null || true)"
+  if [[ -z "$keys" ]]; then
+    say "  No phone has a conversation with the agent yet."
+    return 0
+  fi
+  while IFS= read -r key; do
+    sid="$(kb_agent_oc_json gateway call sessions.describe --params "{\"key\":\"$key\"}" --json |
+      kb_jq -r '(.entry // .session // .).sessionId // empty' 2>/dev/null || true)"
+    if [[ -z "$sid" ]]; then warn "could not read $key"; continue; fi
+    if ! kb_agent_oc gateway call sessions.reset --params "{\"key\":\"$key\",\"expectedSessionId\":\"$sid\"}" --json >/dev/null 2>&1; then
+      warn "OpenClaw did not reset $key (archived? unarchive it in the dashboard)"
+      continue
+    fi
+    n=$((n + 1))
+  done <<<"$keys"
+  ok "$n phone conversation(s) start afresh; the next Talk turn has no history"
 }
 
 kb_talk_set() {
