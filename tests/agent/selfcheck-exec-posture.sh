@@ -77,6 +77,7 @@ run_section() {
   local dir="$1"
   KATABRAIN_EXPECT_EXEC_ALLOWLIST="${ALLOWLIST:-/opt/gbrain/bin/gbrain /usr/local/bin/gog}" \
     KATABRAIN_OWNER_TOOLS_DIR="${OWNER_TOOLS:-$WORK/no-owner-tools}" \
+    SYNC_BIN=/usr/local/bin/katabrain-agent-sync GOG_DIR="$WORK/no-gog" \
     OPENCLAW_DIR="$dir" bash -c '
     set -uo pipefail
     log() { :; }

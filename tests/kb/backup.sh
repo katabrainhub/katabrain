@@ -222,6 +222,33 @@ fi
 printf '%s' "$ANTHROPIC" > "$STUB_DIR/keychain/com.katabrain.kbbackup__anthropic-api-key"
 ok "a crafted backup's foreign or malformed secrets are ignored, and a restore missing a key stops before replacing anything"
 
+# --- a backup from before v0.3.0 ----------------------------------------------------------------
+
+# Its agent ran on AlphaClaw: the brain comes back, the agent's volume does
+# not, AlphaClaw's own secrets are dropped quietly, and an agent key comes back
+# under the store's name for it.
+rm -rf "$work/craft" && decrypt "$file" "$work/craft"
+printf 'ALPHACLAW_VERSION=0.9.37\nAGENT=yes\n' >> "$work/craft/manifest.env"
+mkdir -p "$work/craft-agent/.alphaclaw" && tar -C "$work/craft-agent" -cf "$work/craft/agent-data.tar" .
+printf 'setup-password=%s\nwebhook-token=%s\nagent-key-TAVILY_API_KEY=tvly-TESTONLY-0000000\n' \
+  "$(printf 'a%.0s' {1..48})" "$(printf 'b%.0s' {1..64})" >> "$work/craft/secrets.env"
+( cd "$work/craft" && find . -type f ! -name SHA256SUMS | sort | sed 's#^\./##' | while IFS= read -r f; do
+    if command -v sha256sum >/dev/null; then sha256sum "$f"; else shasum -a 256 "$f"; fi
+  done > SHA256SUMS )
+tar -C "$work/craft" -czf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass fd:3 \
+  -out "$work/alphaclaw.kbbackup" 3< <(keychain backup-passphrase)
+mkdir -p "$STUB_DIR/vol/kbbackup_agent-data/.openclaw"
+out="$(kb restore --yes "$work/alphaclaw.kbbackup" 2>&1)" || die "restoring a backup from before v0.3.0 failed: $out"
+grep -q "the backup's agent ran on AlphaClaw" <<<"$out" || die "the skipped agent was not explained: $out"
+[[ ! -d "$STUB_DIR/vol/kbbackup_agent-data/.alphaclaw" ]] || die "AlphaClaw's volume was restored"
+[[ -f "$STUB_DIR/vol/kbbackup_gbrain-data/brain-knowledge/page.md" ]] || die "the brain was not restored"
+if grep -q 'ignored an entry' <<<"$out"; then die "AlphaClaw's secrets were reported as foreign: $out"; fi
+[[ ! -e "$STUB_DIR/keychain/com.katabrain.kbbackup__setup-password" ]] || die "AlphaClaw's dashboard password reached the store"
+[[ "$(keychain agent-key-tavily-api-key)" == tvly-TESTONLY-0000000 ]] || die "the agent key was not restored"
+grep -qx 'KATABRAIN_AGENT_KEYS=TAVILY_API_KEY' "$work/config/settings.env" || die "the agent key's name was not recorded"
+assert_no_secret_in_argv tvly-TESTONLY-0000000
+ok "a backup from before v0.3.0 restores the brain and the agent's keys, and leaves AlphaClaw's agent behind"
+
 # --- retention ----------------------------------------------------------------------------------
 
 rm -f "$work/config/backups"/*.kbbackup

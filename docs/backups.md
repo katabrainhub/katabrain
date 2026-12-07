@@ -92,9 +92,11 @@ Secrets: the ones tied to the restored data (the agent's brain credential) are
 put back; the others keep their current value when there is one (a key you
 rotated after the backup stays rotated) and are restored where missing.
 
-A backup restores onto the same or a newer Gbrain release (the brain migrates
-it on start), never onto an older one: `kb restore` refuses, and asks you to
-update the checkout first.
+A backup restores onto the same or a newer Gbrain and OpenClaw release (each
+migrates it on start), never onto an older one: `kb restore` refuses, and asks
+you to update the checkout first. A backup from before v0.3.0 holds an agent
+that ran on AlphaClaw, which this release does not run: its brain and the
+agent's own keys are restored, and `./kb up` starts a fresh agent.
 
 ### On a new machine
 

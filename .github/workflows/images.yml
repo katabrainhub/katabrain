@@ -76,12 +76,13 @@ jobs:
           tests/agent/entrypoint.sh
           tests/agent/relay.sh
           tests/agent/openclaw.sh
+          tests/agent/sync.sh
           tests/agent/selfcheck-sync.sh
           tests/agent/selfcheck-governing.sh
 
       # Builds the client layer first (which runs Gbrain's thin-client suite
       # and the KataBrain probes) and takes the thin client from it; the agent
-      # build asserts the installed AlphaClaw and OpenClaw versions.
+      # build asserts the installed OpenClaw version.
       - name: Build with the pins from versions.env
         run: scripts/build-image.sh agent katabrain/agent:ci
 

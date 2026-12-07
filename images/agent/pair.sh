@@ -20,20 +20,8 @@ if [[ -r /usr/local/lib/katabrain/as-agent.sh ]]; then
   katabrain_as_agent "$0" "$@"
 fi
 
-readonly OPENCLAW_DIR="/data/.openclaw"
-
-# Pairing goes through the running gateway, which wants its token: a Compose
-# secret, absent from a `docker compose exec` shell until loaded.
-# shellcheck source=../shared/secrets.sh
-source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
-katabrain_load_secrets || exit 64
-
-openclaw_live() {
-  env ALPHACLAW_ROOT_DIR=/data HOME=/data OPENCLAW_HOME=/data \
-    OPENCLAW_CONFIG_PATH="$OPENCLAW_DIR/openclaw.json" OPENCLAW_STATE_DIR="$OPENCLAW_DIR" \
-    XDG_CONFIG_HOME="$OPENCLAW_DIR" NODE_COMPILE_CACHE=/data/cache/openclaw-compile-cache \
-    OPENCLAW_NO_RESPAWN=1 openclaw "$@"
-}
+# Pairing goes through the running gateway; katabrain-openclaw brings its token.
+openclaw_live() { katabrain-openclaw "$@"; }
 
 case "${1:-}" in
   list)

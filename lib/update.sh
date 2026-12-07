@@ -9,7 +9,7 @@
 #   ./kb update --routine-only  apply only a release labeled routine (the nightly job)
 #   ./kb update schedule [HH:MM] / unschedule
 #
-# Releases of this repository are the only update path: Gbrain and AlphaClaw
+# Releases of this repository are the only update path: Gbrain and OpenClaw
 # never update themselves, and every pin moves together in versions.env.
 #
 # An update runs in three phases, each with the code of the release it
@@ -79,7 +79,7 @@ kb_update_start() {
   # Gbrain's migrations only go forward, and a gateway older than its plugins
   # fails; neither pin may go back, even with --to.
   local pin pinned
-  for pin in GBRAIN_VERSION ALPHACLAW_VERSION OPENCLAW_VERSION; do
+  for pin in GBRAIN_VERSION OPENCLAW_VERSION; do
     pinned="$(kb_git show "$target:versions.env" 2>/dev/null | sed -n "s/^$pin=//p" | head -n 1)"
     if [[ -n "$pinned" ]] && kb_version_newer "${!pin}" "$pinned"; then
       die "$target pins $pin=$pinned, older than the ${!pin} running now; going back means restoring an older backup: ./kb restore"
@@ -135,7 +135,9 @@ kb_update_continue() {
   local target
   target="$(kb_update_state "$state" TO)"
   step "Starting KataBrain $target"
-  if kb_self up && kb_update_verify; then
+  # v0.3.0 replaced AlphaClaw: kb up starts a fresh agent in place of an
+  # AlphaClaw one, now that the backup above holds it (and a rollback restores it).
+  if KB_REPLACE_LEGACY_AGENT=1 kb_self up && kb_update_verify; then
     kb_self client refresh || warn "could not refresh the terminals' skills: ./kb client refresh"
     rm -f "$state" "$KB_CONFIG_DIR/update.available" "$KB_CONFIG_DIR/update.failed"
     printf '%s %s\n' "$(date +%s)" "$target" > "$KB_CONFIG_DIR/update.last"

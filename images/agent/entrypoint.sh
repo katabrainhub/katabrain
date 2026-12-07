@@ -2,18 +2,21 @@
 #
 # katabrain-agent entrypoint: the one program in the agent that keeps root,
 # for its first steps only. It hands /data to the agent user, installs the
-# hourly workspace sync and self-check (run as that user), starts cron, runs the
-# self-check once, then execs the command (`alphaclaw start` by default) as the
-# agent user, without capabilities (docs/adr/0001-agent-privileges.md).
+# hourly workspace sync and self-check (run as that user), starts cron; then,
+# as the agent user, onboards OpenClaw on an empty volume, applies the cautious
+# exec policy, runs the self-check once, and execs the command (the gateway,
+# `katabrain-openclaw gateway run`) without capabilities
+# (docs/adr/0001-agent-privileges.md).
 #
 # Why an entrypoint and nothing lighter. /etc/cron.d is in the container
-# filesystem, so anything written there is lost on every restart; AlphaClaw
-# rewrites its own hourly sync script on every boot; and AlphaClaw's cron jobs
-# run agent tasks, which would make the health check depend on the agent being
-# healthy. A boot hook is the only durable place for anything of ours.
+# filesystem, so anything written there is lost on every restart; and
+# OpenClaw's own automations run agent tasks, which would make the health
+# check depend on the agent being healthy. A boot hook is the only durable
+# place for anything of ours.
 #
-# This never fails the boot. A degraded sync is a correctness problem, not a
-# reason to refuse to start.
+# Only a failed first onboarding stops the boot: without a configuration the
+# gateway cannot start. A degraded sync is a correctness problem, not a reason
+# to refuse to start.
 
 set -uo pipefail
 
@@ -24,7 +27,15 @@ readonly CRON_FILE="${KATABRAIN_CRON_FILE:-/etc/cron.d/katabrain-selfcheck}"
 # answer "how long has this been broken".
 readonly SELFCHECK_LOG="${KATABRAIN_SELFCHECK_LOG:-/data/agent-selfcheck.log}"
 readonly LOG_MAX_BYTES="${KATABRAIN_LOG_MAX_BYTES:-524288}"
-readonly SYNC_CRON_FILE="${KATABRAIN_SYNC_CRON_FILE:-/etc/cron.d/openclaw-hourly-sync}"
+readonly SYNC_CRON_FILE="${KATABRAIN_SYNC_CRON_FILE:-/etc/cron.d/katabrain-agent-sync}"
+readonly SYNC_BIN="${KATABRAIN_SYNC_BIN:-/usr/local/bin/katabrain-agent-sync}"
+readonly ONBOARD_BIN="${KATABRAIN_ONBOARD_BIN:-/usr/local/bin/katabrain-agent-onboard}"
+readonly OPENCLAW_BIN="${KATABRAIN_OPENCLAW_BIN:-/usr/local/bin/katabrain-openclaw}"
+# Onboarding and the exec policy are for the gateway; any other command (a
+# debugging shell, a one-off) starts without them.
+readonly GATEWAY_COMMAND="${KATABRAIN_GATEWAY_COMMAND:-katabrain-openclaw gateway run}"
+starts_gateway=0
+[[ "$*" == "$GATEWAY_COMMAND" ]] && starts_gateway=1
 readonly SYNC_LOG="${KATABRAIN_SYNC_LOG:-/data/openclaw-hourly-sync.log}"
 readonly DATA_DIR="${KATABRAIN_DATA_DIR:-/data}"
 readonly AGENT_USER="${KATABRAIN_AGENT_USER:-agent}"
@@ -57,14 +68,17 @@ log() {
 # --- Secrets and the brain relay ---------------------------------------------
 #
 # Credentials arrive as Compose secrets (files in /run/secrets). Exported here,
-# AlphaClaw and the gateway it spawns inherit them: the setup password, the
-# gateway and webhook tokens, and the agent's own Gbrain client secret, which
-# the thin client reads on every call. A secret that contradicts the
-# environment is a configuration error, so it stops the boot.
+# the gateway inherits them: its own token, the model key, gog's keyring
+# password, the agent's own Gbrain client secret (the thin client reads it on
+# every call), and the keys added with ./kb agent keys. The Telegram bot token
+# and the workspace token stay files, read by OpenClaw and the sync. A secret
+# that contradicts the environment is a configuration error, so it stops the
+# boot.
 
 # shellcheck source=../shared/secrets.sh
 source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
 katabrain_load_secrets || exit 64
+katabrain_load_agent_keys
 
 # The brain's OAuth issuer is http://localhost:<port>, so the thin client must
 # reach it under that name; the relay forwards that one port to the brain over
@@ -108,8 +122,8 @@ fi
 
 # --- Reinstall the hourly check -----------------------------------------------
 #
-# At :30, clear of AlphaClaw's sync at :00, so the check never reads a tree in
-# the middle of a rebase.
+# At :30, clear of the sync at :00, so the check never reads a tree in the
+# middle of a rebase.
 #
 # cron does not inherit the container environment, so the selfcheck's
 # configuration (the KATABRAIN_* expectations and the image's GBRAIN_VERSION) is
@@ -128,7 +142,7 @@ cron_env_lines() {
       # reject the whole file.
       log "WARNING: $name has characters cron cannot carry; the hourly selfcheck uses its default" >&2
     fi
-  done < <(compgen -e | grep -E '^(KATABRAIN_(EXPECT_[A-Z_]+|GOVERNING_[A-Z_]+)|GBRAIN_VERSION|GBRAIN_HOME)$' | sort)
+  done < <(compgen -e | grep -E '^(KATABRAIN_(EXPECT_[A-Z_]+|GOVERNING_[A-Z_]+|SELFCHECK_WEBHOOK|AGENT_REPO)|GBRAIN_VERSION|GBRAIN_HOME)$' | sort)
 }
 
 if [[ -x "$SELFCHECK" ]]; then
@@ -146,49 +160,60 @@ fi
 
 # --- The workspace sync -------------------------------------------------------
 #
-# AlphaClaw installs this entry itself, running as root. As the agent user it
-# cannot (ALPHACLAW_SKIP_SYSTEM_CRON_INSTALL tells it not to try), so it is
-# written here, to run as that user, on the schedule AlphaClaw keeps in its
-# config. AlphaClaw still rewrites the script itself on every boot.
+# Hourly at :00, as the agent user. It reads its token from the Compose secret
+# file, and the repository from KATABRAIN_AGENT_REPO, copied into the entry.
 
-sync_config="$DATA_DIR/.openclaw/cron/system-sync.json"
-sync_schedule="0 * * * *"
-if [[ -f "$sync_config" ]]; then
-  read -r sync_enabled sync_schedule_cfg < <(node -e '
-    try { const c = require(process.argv[1]); console.log(c.enabled === false ? 0 : 1, c.schedule || ""); }
-    catch { console.log(1, ""); }' "$sync_config" 2>/dev/null || echo "1 ")
-  [[ "${sync_schedule_cfg:-}" =~ ^[0-9*/,\ -]+$ ]] && sync_schedule="$sync_schedule_cfg"
-else
-  sync_enabled=1
-fi
-if [[ "${sync_enabled:-1}" == 1 ]]; then
+if [[ -x "$SYNC_BIN" ]]; then
   {
     printf 'SHELL=/bin/bash\n'
     printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
-    printf 'ALPHACLAW_ROOT_DIR=%s\n' "$DATA_DIR"
-    printf 'HOME=%s\n' "$AGENT_HOME"
-    printf '%s %s bash "%s/.openclaw/.alphaclaw/hourly-git-sync.sh" >> %s 2>&1\n' \
-      "$sync_schedule" "$AGENT_USER" "$DATA_DIR" "$SYNC_LOG"
+    cron_env_lines | grep -E '^KATABRAIN_AGENT_REPO=' || true
+    printf '0 * * * * %s %s >> %s 2>&1\n' "$AGENT_USER" "$SYNC_BIN" "$SYNC_LOG"
   } > "$SYNC_CRON_FILE"
   chmod 0644 "$SYNC_CRON_FILE"
-  log "installed the workspace sync at $SYNC_CRON_FILE ($sync_schedule, as $AGENT_USER)"
+  log "installed the hourly workspace sync at $SYNC_CRON_FILE (as $AGENT_USER)"
 else
-  rm -f "$SYNC_CRON_FILE"
-  log "the workspace sync is disabled in $sync_config"
+  log "WARNING: $SYNC_BIN is missing or not executable; no workspace sync installed"
 fi
 
-# cron itself runs as root, and runs each entry as the user it names. Started
-# here, since AlphaClaw as the agent user cannot (it only starts one when none
-# runs).
+# cron itself runs as root, and runs each entry as the user it names.
 if [[ "$EUID" -eq 0 ]] && command -v cron >/dev/null 2>&1 && ! pgrep -x cron >/dev/null 2>&1; then
   cron && log "started cron"
+fi
+
+# --- First boot: onboarding ----------------------------------------------------
+#
+# An empty volume is onboarded before the gateway starts, from the Compose
+# secrets and KATABRAIN_AGENT_MODEL; one that stopped part-way is resumed, and
+# one already onboarded is left as it is.
+
+if (( starts_gateway )) && [[ -x "$ONBOARD_BIN" && ! -f "$DATA_DIR/.openclaw/.katabrain-onboarded" ]]; then
+  log "first boot: onboarding OpenClaw"
+  if ! as_agent "$ONBOARD_BIN"; then
+    log "ERROR: onboarding failed (above); the gateway cannot start without it"
+    exit 1
+  fi
+fi
+
+# --- The cautious exec policy --------------------------------------------------
+#
+# Commands outside the allowlist ask first, and an unanswered request is
+# denied (security allowlist, ask on-miss, askFallback deny). OpenClaw changes
+# the policy only while no gateway runs, so it is applied here, on every boot:
+# a loosened policy does not survive a restart. The allowlist is kept.
+
+if (( starts_gateway )) && [[ -x "$OPENCLAW_BIN" && -f "$DATA_DIR/.openclaw/openclaw.json" ]]; then
+  if as_agent "$OPENCLAW_BIN" exec-policy preset cautious >/dev/null 2>&1; then
+    log "exec policy: cautious"
+  else
+    log "WARNING: could not apply the cautious exec policy; the self-check reports the posture"
+  fi
 fi
 
 # --- Boot check --------------------------------------------------------------
 #
 # Runs before the gateway starts, so it reports the state the previous boot left
-# behind. --boot skips the cron plumbing assertions: AlphaClaw installs its own
-# cron entry and starts the daemon after this returns.
+# behind. --boot skips the checks of what only exists once the gateway runs.
 
 if [[ -x "$SELFCHECK" ]]; then
   log "running boot self-check"

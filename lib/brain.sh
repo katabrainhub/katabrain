@@ -178,6 +178,12 @@ kb_cmd_uninstall() {
     fi
     store_delete "$KB_KEYCHAIN_SERVICE" "$name" || true
   done < <(secret_names)
+  # The agent's own keys (./kb agent keys), and AlphaClaw's dashboard password
+  # and webhook token where an earlier release stored them.
+  for name in ${KATABRAIN_AGENT_KEYS:-}; do
+    store_delete "$KB_KEYCHAIN_SERVICE" "$(kb_agent_key_secret "$name")" || true
+  done
+  for name in setup-password webhook-token; do store_delete "$KB_KEYCHAIN_SERVICE" "$name" || true; done
   ok "secrets removed from $(kb_secret_store_name)"
   (( kept_passphrase )) && say "  The backup passphrase stays, for the backups that remain: ./kb backup key prints it."
 
@@ -346,12 +352,8 @@ kb_cmd_open() {
     die "could not get a login link from the brain"
   [[ "$url" =~ ^http://localhost:[0-9]+/admin/auth/[a-f0-9]{64}$ ]] ||
     die "the brain returned an unexpected login link"
-  if [[ "$(uname -s)" == Darwin ]]; then
+  if kb_open_url "$url"; then
     step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
-    open "$url"
-  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
-    step "Opening the brain's dashboard (a single-use login link, valid five minutes)"
-    xdg-open "$url" >/dev/null 2>&1
   else
     # No browser here (a server, an SSH session).
     step "The brain's dashboard: a single-use login link, valid five minutes"

@@ -154,9 +154,11 @@ store_delete() {
 # what it is | the part that needs it (brain, agent)
 #
 # The database URL is not stored: it is built from the Postgres password, so
-# the two can never disagree. The agent's provider key, bot token and
-# workspace token reach AlphaClaw once, through its onboarding, and AlphaClaw
-# keeps them in its own volume; they are no Compose secrets.
+# the two can never disagree. The agent reads every credential it has from a
+# Compose secret, so none of them is written to its volume: the model key
+# (the brain's Anthropic key), the bot token and workspace token (files
+# OpenClaw and the sync read), gog's keyring password, and its own keys
+# (./kb agent keys: agent-key-<NAME> entries, sent together as one secret).
 
 readonly KB_SECRETS=(
   "openai-api-key|ask|KATABRAIN_SECRET_OPENAI_API_KEY|OpenAI API key (embeddings)|brain"
@@ -164,11 +166,10 @@ readonly KB_SECRETS=(
   "github-pat|ask|KATABRAIN_SECRET_GITHUB_PAT|GitHub token for the knowledge repository|brain"
   "admin-token|generate|KATABRAIN_SECRET_ADMIN_TOKEN|the brain's admin token (/admin and client registration)|brain"
   "postgres-password|generate|KATABRAIN_SECRET_POSTGRES_PASSWORD|the database password|brain"
-  "telegram-bot-token|ask|-|Telegram bot token (from @BotFather)|agent"
-  "agent-github-pat|ask|-|GitHub token for the agent's workspace repository|agent"
-  "setup-password|generate|KATABRAIN_SECRET_SETUP_PASSWORD|the agent dashboard's password|agent"
-  "gateway-token|generate|KATABRAIN_SECRET_GATEWAY_TOKEN|the agent gateway's token|agent"
-  "webhook-token|generate|KATABRAIN_SECRET_WEBHOOK_TOKEN|the agent's webhook token|agent"
+  "telegram-bot-token|ask|KATABRAIN_SECRET_TELEGRAM_BOT_TOKEN|Telegram bot token (from @BotFather)|agent"
+  "agent-github-pat|ask|KATABRAIN_SECRET_AGENT_GITHUB_PAT|GitHub token for the agent's workspace repository|agent"
+  "gateway-token|generate|KATABRAIN_SECRET_GATEWAY_TOKEN|the agent gateway's token (its dashboard's secret)|agent"
+  "gog-keyring-password|generate|KATABRAIN_SECRET_GOG_KEYRING_PASSWORD|the password of the agent's Google sign-in store|agent"
   "agent-client-secret|register|KATABRAIN_SECRET_AGENT_CLIENT_SECRET|the agent's own brain credential|agent"
   "backup-passphrase|backup|-|the recovery passphrase of your backups|brain"
   "tunnel-token|ask|KATABRAIN_SECRET_TUNNEL_TOKEN|Cloudflare Tunnel token (Zero Trust → Networks → Tunnels → your tunnel)|tunnel"
@@ -202,6 +203,9 @@ secret_names() {
 }
 
 secret_get() { store_get "$KB_KEYCHAIN_SERVICE" "$1"; }
+# The store's name for the agent key NAME (./kb agent keys): store names are
+# lower case, so OPENAI_API_KEY is agent-key-openai-api-key.
+kb_agent_key_secret() { printf 'agent-key-%s' "$(printf '%s' "$1" | tr 'A-Z_' 'a-z-')"; }
 secret_has() { store_has "$KB_KEYCHAIN_SERVICE" "$1"; }
 secret_set() { store_set "$KB_KEYCHAIN_SERVICE" "$1" "KataBrain ($KB_INSTANCE) $1" "$2"; }
 
@@ -209,8 +213,8 @@ secret_generate() {
   case "$1" in
     # Gbrain wants 32+ of [A-Za-z0-9_-]; hex also needs no escaping inside
     # the database URL.
-    admin-token|gateway-token|webhook-token) openssl rand -hex 32 ;;
-    postgres-password|setup-password|backup-passphrase) openssl rand -hex 24 ;;
+    admin-token|gateway-token) openssl rand -hex 32 ;;
+    postgres-password|gog-keyring-password|backup-passphrase) openssl rand -hex 24 ;;
     *) return 1 ;;
   esac
 }
@@ -222,9 +226,12 @@ secret_shape() {
     anthropic-api-key) [[ "$2" =~ ^sk-ant-[A-Za-z0-9_-]{20,}$ ]] ;;
     github-pat|agent-github-pat) [[ "$2" =~ ^(github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,})$ ]] ;;
     telegram-bot-token) [[ "$2" =~ ^[0-9]{5,}:[A-Za-z0-9_-]{30,}$ ]] ;;
-    admin-token|gateway-token|webhook-token) [[ "$2" =~ ^[A-Za-z0-9_-]{32,}$ ]] ;;
-    postgres-password|setup-password|backup-passphrase) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
+    admin-token|gateway-token) [[ "$2" =~ ^[A-Za-z0-9_-]{32,}$ ]] ;;
+    postgres-password|gog-keyring-password|backup-passphrase) [[ "$2" =~ ^[0-9a-f]{32,}$ ]] ;;
     agent-client-secret) [[ "$2" =~ ^[A-Za-z0-9_.~-]{16,}$ ]] ;;
+    # The agent's own keys (./kb agent keys): any printable value on one line.
+    # (The length apart: a bound over 255 is beyond some regex engines, macOS's.)
+    agent-key-*) [[ "$1" =~ ^agent-key-[a-z][a-z0-9-]*$ && "$2" =~ ^[[:graph:]]+$ ]] && (( ${#2} >= 8 && ${#2} <= 4096 )) ;;
     tunnel-token) [[ "$2" =~ ^eyJ[A-Za-z0-9+/=_-]{40,}$ ]] ;;
     *) return 1 ;;
   esac
@@ -394,9 +401,9 @@ check_telegram_token() {
   [[ -n "$KB_TELEGRAM_BOT" ]] || { KB_CHECK_PROBLEM="Telegram answered without a bot username"; return 2; }
 }
 
-# check_agent_repo <token> <owner/repo>: AlphaClaw starts the agent's workspace
-# in an existing, EMPTY repository, so it must be visible, writable and have
-# no commits yet.
+# check_agent_repo <token> <owner/repo>: the agent's workspace starts in an
+# existing, EMPTY repository (so it cannot be the wrong one by mistake): it
+# must be visible, writable and have no commits yet.
 check_agent_repo() {
   local token="$1" repo="$2"
   http_get "https://api.github.com/repos/$repo" < <(github_headers "$token")
@@ -436,6 +443,16 @@ kb_export_compose_secrets() {
     export "$var=$value"
   done < <(secret_names)
   export KATABRAIN_SECRET_DATABASE_URL="postgresql://gbrain:${KATABRAIN_SECRET_POSTGRES_PASSWORD}@postgres:5432/gbrain?sslmode=disable"
+  # The agent's own keys, one NAME=value line each, as one secret (possibly
+  # empty: Compose wants the variable either way).
+  local keys="" key
+  if [[ "${KATABRAIN_AGENT:-}" == yes ]]; then
+    for key in ${KATABRAIN_AGENT_KEYS:-}; do
+      value="$(secret_get "$(kb_agent_key_secret "$key")")" || die "the agent key $key is missing; set it with ./kb agent keys set $key"
+      keys+="$key=$value"$'\n'
+    done
+  fi
+  export KATABRAIN_SECRET_AGENT_KEYS="$keys"
   # The digests in each service's io.katabrain.secrets label (compose.yaml), so
   # a rotated secret recreates the services that mount it. 48 bits of SHA-256
   # tell values apart and say nothing about them.
@@ -483,11 +500,11 @@ kb_rotate_secret() {
     postgres-password)
       die "the database password cannot be rotated: Postgres keeps the old one in its data volume"
       ;;
-    admin-token|gateway-token|webhook-token)
+    admin-token|gateway-token)
       value="$(secret_generate "$name")"
       ;;
-    setup-password)
-      die "the agent's dashboard password is set when the agent is first onboarded; it cannot be rotated from kb yet"
+    gog-keyring-password)
+      die "the agent's Google sign-in is stored with this password; it cannot be rotated from kb (./kb agent reset starts the agent afresh)"
       ;;
     agent-client-secret)
       die "the agent's brain credential cannot be rotated from kb: it is registered once, when the agent is first set up"

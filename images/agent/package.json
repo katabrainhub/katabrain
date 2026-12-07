@@ -2,10 +2,10 @@
   "name": "katabrain-agent",
   "version": "0.0.0",
   "private": true,
-  "description": "KataBrain agent: AlphaClaw (OpenClaw) with a pinned Gbrain thin client",
+  "description": "KataBrain agent: OpenClaw with a pinned Gbrain thin client",
   "license": "MIT",
   "dependencies": {
-    "@chrysb/alphaclaw": "0.9.37"
+    "openclaw": "2026.12.4"
   },
   "engines": {
     "node": ">=24.16.0 <25"

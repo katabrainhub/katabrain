@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# Tests for images/agent/entrypoint.sh: it installs the hourly cron entry, hands
-# the selfcheck's configuration to cron (which does not inherit the container
-# environment), refuses values cron cannot carry, runs the boot check without
-# failing the boot, and execs the command.
+# Tests for images/agent/entrypoint.sh: it installs the hourly cron entries,
+# hands the selfcheck's configuration to cron (which does not inherit the
+# container environment), refuses values cron cannot carry, onboards an empty
+# volume (and stops when that fails), applies the cautious exec policy, runs
+# the boot check without failing the boot, and execs the command.
 
 set -Eeuo pipefail
 
@@ -22,6 +23,16 @@ exit 1
 STUB
 chmod +x "$work/selfcheck"
 
+# Stubs for the sync, the onboarding and the openclaw wrapper, recording calls.
+for stub in sync onboard openclaw; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n' "$stub" "$work" > "$work/$stub"
+  chmod +x "$work/$stub"
+done
+# The onboarding stub writes the marker, as the real one does at its end.
+cat >> "$work/onboard" <<STUB
+mkdir -p "$work/data/.openclaw" && echo '{}' > "$work/data/.openclaw/openclaw.json" && : > "$work/data/.openclaw/.katabrain-onboarded"
+STUB
+
 run() {
   env -i PATH="$PATH" HOME="$work" KATABRAIN_LIB_DIR="$root/images/shared" KATABRAIN_SECRETS_DIR="$work/no-secrets" \
     KATABRAIN_SELFCHECK_BIN="$work/selfcheck" \
@@ -30,10 +41,12 @@ run() {
     KATABRAIN_SYNC_LOG="$work/sync.log" \
     KATABRAIN_DATA_DIR="$work/data" \
     KATABRAIN_SELFCHECK_LOG="$work/selfcheck.log" \
+    KATABRAIN_SYNC_BIN="$work/sync" KATABRAIN_ONBOARD_BIN="$work/onboard" KATABRAIN_OPENCLAW_BIN="$work/openclaw" \
+    KATABRAIN_GATEWAY_COMMAND="${GATEWAY_COMMAND:-echo command-ran}" \
     "$@"
 }
 
-out="$(run GBRAIN_VERSION=0.0.0-test \
+out="$(run GBRAIN_VERSION=0.0.0-test KATABRAIN_AGENT_REPO=owner/agent-workspace \
   KATABRAIN_EXPECT_CHANNELS="discord telegram" \
   KATABRAIN_EXPECT_EXEC_ALLOWLIST="/opt/gbrain/bin/gbrain /usr/local/bin/gog|needs-arg" \
   KATABRAIN_EXPECT_AUDIO='groq/whisper; touch /tmp/pwned' \
@@ -65,18 +78,43 @@ if grep -vE '^[A-Z_]+=|^30 \* \* \* \* agent ' "$work/cron"; then
 fi
 ok "every cron line is an assignment or the schedule"
 
-# The workspace sync, which AlphaClaw would install as root, runs as the agent
-# user, with ALPHACLAW_ROOT_DIR in its environment, on AlphaClaw's schedule.
-grep -qx '0 \* \* \* \* agent bash "'"$work"'/data/.openclaw/.alphaclaw/hourly-git-sync.sh" >> '"$work"'/sync.log 2>&1' "$work/sync-cron" ||
+# The workspace sync runs hourly as the agent user, with the repository in its
+# environment.
+grep -qx '0 \* \* \* \* agent '"$work"'/sync >> '"$work"'/sync.log 2>&1' "$work/sync-cron" ||
   die "the workspace sync entry is wrong: $(cat "$work/sync-cron" 2>/dev/null)"
-grep -qx "ALPHACLAW_ROOT_DIR=$work/data" "$work/sync-cron" || die "the sync entry lacks ALPHACLAW_ROOT_DIR"
-mkdir -p "$work/data/.openclaw/cron"
-printf '{"enabled": true, "schedule": "15 */2 * * *"}\n' > "$work/data/.openclaw/cron/system-sync.json"
+grep -qx "KATABRAIN_AGENT_REPO=owner/agent-workspace" "$work/sync-cron" || die "the sync entry lacks KATABRAIN_AGENT_REPO"
+if grep -vE '^[A-Z_]+=|^0 \* \* \* \* agent ' "$work/sync-cron"; then
+  die "the sync cron file has a line that is neither an assignment nor the schedule"
+fi
+ok "the workspace sync runs hourly as the agent user, with its repository"
+
+# An empty volume is onboarded before the command, then the policy applied.
+grep -qx 'onboard ' "$work/calls" || die "an empty volume was not onboarded: $(cat "$work/calls")"
+grep -qx 'openclaw exec-policy preset cautious' "$work/calls" || die "the cautious exec policy was not applied: $(cat "$work/calls")"
+[[ "$(grep -n 'onboard' "$work/calls" | cut -d: -f1)" -lt "$(grep -n 'exec-policy' "$work/calls" | cut -d: -f1)" ]] ||
+  die "the policy was applied before onboarding"
+ok "an empty volume is onboarded, then the cautious exec policy applied"
+
+: > "$work/calls"
+run GBRAIN_VERSION=0.0.0-test bash "$root/images/agent/entrypoint.sh" echo command-ran >/dev/null 2>&1
+if grep -q '^onboard' "$work/calls"; then die "an onboarded volume was onboarded again"; fi
+grep -qx 'openclaw exec-policy preset cautious' "$work/calls" || die "the policy is not applied on every boot"
+ok "an onboarded volume is left as it is; the policy is applied on every boot"
+
+# Another command (a debugging shell) starts without either.
+: > "$work/calls"
+rm -f "$work/data/.openclaw/.katabrain-onboarded"
 run GBRAIN_VERSION=0.0.0-test bash "$root/images/agent/entrypoint.sh" true >/dev/null 2>&1
-grep -q '^15 \*/2 \* \* \* agent bash ' "$work/sync-cron" || die "the schedule in AlphaClaw's config was not used: $(tail -1 "$work/sync-cron")"
-printf '{"enabled": false}\n' > "$work/data/.openclaw/cron/system-sync.json"
-run GBRAIN_VERSION=0.0.0-test bash "$root/images/agent/entrypoint.sh" true >/dev/null 2>&1
-[[ ! -e "$work/sync-cron" ]] || die "a disabled sync kept its cron entry"
-ok "the workspace sync runs as the agent user, on AlphaClaw's schedule, and not at all when disabled"
+[[ ! -s "$work/calls" ]] || die "a command other than the gateway onboarded or applied the policy: $(cat "$work/calls")"
+ok "another command starts without onboarding or the policy"
+
+# A failed onboarding stops the boot: the gateway cannot start without it.
+rm -f "$work/data/.openclaw/.katabrain-onboarded"
+printf '#!/usr/bin/env bash\necho "onboarding broke" >&2\nexit 1\n' > "$work/onboard"
+rc=0
+out="$(run GBRAIN_VERSION=0.0.0-test bash "$root/images/agent/entrypoint.sh" echo command-ran 2>&1)" || rc=$?
+(( rc != 0 )) || die "a failed onboarding let the boot continue"
+if grep -q 'command-ran' <<<"$out"; then die "the command ran after a failed onboarding"; fi
+ok "a failed onboarding stops the boot before the command"
 
 echo "all entrypoint checks passed"

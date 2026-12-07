@@ -36,9 +36,12 @@ terminal clients must run the same release. A pull request that changes
 4. **Boot path.** Did any `gbrain` command or flag the entrypoint uses change
    or disappear? Rehearse against a copy of a real database before release.
 
-A pull request that changes `ALPHACLAW_VERSION` also updates
-`OPENCLAW_VERSION` to the version AlphaClaw pins, and notes what the first
-boot's `openclaw doctor --fix` migrates: those migrations are one-way too.
+A pull request that changes `OPENCLAW_VERSION` regenerates
+`images/agent/package-lock.json` (`npm install --package-lock-only` in that
+folder), reads OpenClaw's release notes between the two pins for changed
+commands, config keys and state, and notes what the gateway migrates on its
+first start: those migrations are one-way too. `tests/agent/image.sh` and a
+fresh `kb up` on a throwaway instance check the rest.
 
 ## Releasing
 

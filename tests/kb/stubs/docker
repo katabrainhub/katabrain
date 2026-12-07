@@ -32,7 +32,9 @@ record_env() {
     for v in $(compgen -e | grep '^KATABRAIN_REV_' | sort); do printf '%s=%s\n' "$v" "${!v}"; done
     printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}"
     printf 'brain-url=%s relay=%s\n' "${KATABRAIN_BRAIN_URL:-}" "${KATABRAIN_BRAIN_RELAY_TARGET-unset}"
-    printf 'phone-port=%s\n' "${KATABRAIN_PHONE_PORT:-}"
+    printf 'agent-port=%s model=%s repo=%s\n' "${KATABRAIN_AGENT_PORT:-}" "${KATABRAIN_AGENT_MODEL:-}" "${KATABRAIN_AGENT_REPO:-}"
+    # The agent's own keys: their names only, never a value.
+    [[ -z "${KATABRAIN_SECRET_AGENT_KEYS:-}" ]] || printf 'agent-keys=%s\n' "$(sed -n 's/=.*//p' <<<"$KATABRAIN_SECRET_AGENT_KEYS" | paste -sd, -)"
     if [[ -n "${KATABRAIN_SECRET_POSTGRES_PASSWORD:-}" ]]; then
       printf 'db-password %s url-password %s\n' \
         "$(printf '%s' "$KATABRAIN_SECRET_POSTGRES_PASSWORD" | cksum | cut -d' ' -f1)" \
@@ -49,7 +51,7 @@ pins() { sed -n "s/^$1=//p" "$(dirname "$0")/../../../versions.env"; }
 pinned_image() {
   case "$1" in
     *-gbrain-1) printf 'katabrain-local/gbrain:%s\n' "$(pins GBRAIN_VERSION)" ;;
-    *-agent-1) printf 'katabrain-local/agent:%s-gbrain%s\n' "$(pins ALPHACLAW_VERSION)" "$(pins GBRAIN_VERSION)" ;;
+    *-agent-1) printf 'katabrain-local/agent:openclaw%s-gbrain%s\n' "$(pins OPENCLAW_VERSION)" "$(pins GBRAIN_VERSION)" ;;
     *) pins PGVECTOR_IMAGE ;;
   esac
 }
@@ -128,6 +130,11 @@ case "${1:-}" in
         cat >/dev/null
         exit 0
         ;;
+      # kb_agent_legacy_volume: AlphaClaw's state in the agent's volume.
+      *"test -d /data/.alphaclaw || test -f /data/.env"*)
+        v="$STUB_DIR/vol/$(vol_of "$@")"
+        [[ -d "$v/.alphaclaw" || -f "$v/.env" ]]; exit $? ;;
+      *"cat /data/.env"*) v="$STUB_DIR/vol/$(vol_of "$@")"; [[ -f "$v/.env" ]] && cat "$v/.env"; exit 0 ;;
       *"--entrypoint tar"*" -cf - ."*) tar -C "$STUB_DIR/vol/$(vol_of "$@")" -cf - . ; exit $? ;;  # GNU-only flags ignored
       *"--entrypoint tar"*" -xpf -"*) mkdir -p "$STUB_DIR/vol/$(vol_of "$@")"; tar -C "$STUB_DIR/vol/$(vol_of "$@")" -xpf - ; exit $? ;;
       *"init --mcp-only"*) echo '{"status":"success","mode":"thin-client","oauth_secret_in_config":false}' ;;
@@ -163,10 +170,25 @@ case "${1:-}" in
         printf '{"agents":{"main":{"allowlist":['
         [[ -f "$STUB_DIR/allowlist" ]] && sed 's/.*/{"pattern": "&"}/' "$STUB_DIR/allowlist" | paste -sd, - | tr -d '\n'
         printf ']}}}\n'; exit 0 ;;
+      # $STUB_DIR/readyz: the gateway's readiness (default: ready).
+      *"/readyz"*) file_or "$STUB_DIR/readyz" '{"ready":true,"coreReady":true,"failing":[]}'; exit 0 ;;
+      # $STUB_DIR/approvals-set: what approvals set --stdin received.
+      *"approvals set --stdin"*) cat > "$STUB_DIR/approvals-set"; exit 0 ;;
+      # The dashboard's one-time link, as OpenClaw prints it inside the container.
+      *"dashboard --no-open --json"*)
+        printf '{"ok":true,"url":"http://127.0.0.1:18789/","tokenIncluded":false,"browserUrl":"http://127.0.0.1:18789/#bootstrapToken=TESTONLY&bootstrapProfile=owner&gatewayUrl=ws%%3A%%2F%%2F127.0.0.1%%3A18789"}\n'
+        exit 0 ;;
+      # $STUB_DIR/gog: katabrain-gog's calls, one a line; stdin kept apart.
+      *"katabrain-gog --client"*) echo "client" >> "$STUB_DIR/gog"; cat > "$STUB_DIR/gog-client"; exit 0 ;;
+      *"katabrain-gog --finish"*) echo "finish ${*: -2}" >> "$STUB_DIR/gog"; cat > "$STUB_DIR/gog-redirect"; exit 0 ;;
+      *"katabrain-gog auth add"*"--step 1"*)
+        echo "add" >> "$STUB_DIR/gog"
+        printf 'auth_url\thttps://accounts.google.com/o/oauth2/auth?client_id=TESTONLY&state=x\nstate_reused\tfalse\n'; exit 0 ;;
+      *"katabrain-gog "*) echo "gog ${*#*katabrain-gog }" >> "$STUB_DIR/gog"; exit 0 ;;
       # $STUB_DIR/spend: what katabrain-agent-spend prints.
       *"katabrain-agent-spend"*) [[ -f "$STUB_DIR/spend" ]] && cat "$STUB_DIR/spend"; exit 0 ;;
       *"katabrain-agent-versions"*)
-        file_or "$STUB_DIR/agent-versions" "alphaclaw $(pins ALPHACLAW_VERSION)" "openclaw $(pins OPENCLAW_VERSION)" \
+        file_or "$STUB_DIR/agent-versions" "openclaw $(pins OPENCLAW_VERSION)" \
           "plugin @openclaw/telegram $(pins OPENCLAW_VERSION)"
         ;;
       *"auth register-client"*)

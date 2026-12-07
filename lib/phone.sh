@@ -3,9 +3,9 @@
 # kb agent phone and kb agent talk: OpenClaw's Android (or iOS) app, voice
 # included, as a way to reach the agent from your phone.
 #
-# Off by default. `kb agent phone on` binds the gateway inside the agent's
-# container, publishes it on this machine's loopback, and has Tailscale Serve
-# give it an HTTPS address that only devices on your tailnet reach. It never
+# Off by default. The gateway is published on this machine's loopback (the
+# agent's port); `kb agent phone on` has Tailscale Serve give it an HTTPS
+# address that only devices on your tailnet reach. It never
 # uses Funnel: nothing opens to the internet or your router, and the gateway's
 # token and device pairing still apply. `kb agent talk` sets how Talk mode
 # sounds. Both change openclaw.json as kb's own change, so neither waits for a
@@ -49,9 +49,8 @@ kb_phone_proxy_ip() {
 # they arrive from the agent network's own gateway address, carrying forwarded
 # headers; the gateway refuses those (403) from a proxy it does not trust. It
 # trusts that one address, as OpenClaw trusts 127.0.0.1 for a Serve on its own
-# host: only this machine sends from there. It is added beside the others
-# (AlphaClaw adds 127.0.0.1 for its own dashboard proxy). Fails when it is
-# already there.
+# host: only this machine sends from there. It is added beside any others the
+# owner set. Fails when it is already there.
 kb_phone_trust_proxy() {
   local ip current list
   ip="$(kb_phone_proxy_ip)"
@@ -94,6 +93,16 @@ kb_agent_phone() {
   esac
 }
 
+# Points Tailscale Serve's https://<host> at the agent's published port, unless
+# it already does. Only a route kb made is moved: one to a loopback address.
+kb_phone_serve() {
+  local port="$KATABRAIN_AGENT_PORT" proxy
+  proxy="$(kb_phone_served "$KATABRAIN_PHONE_HOST")"
+  [[ "$proxy" == "http://127.0.0.1:$port" ]] && return 0
+  [[ -z "$proxy" || "$proxy" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || return 1
+  kb_tailscale serve --bg --https="$KB_PHONE_SERVE_PORT" "http://127.0.0.1:$port" >/dev/null 2>&1
+}
+
 kb_phone_enable() {
   local state="" dns="" certs=0 port proxy
   IFS=$'\t' read -r state dns certs < <(kb_tailscale status --json 2>/dev/null |
@@ -102,27 +111,20 @@ kb_phone_enable() {
   [[ "$state" == Running && -n "$dns" ]] || die "Tailscale is not signed in here (state: ${state:-unknown}); sign in, then rerun"
   (( certs > 0 )) ||
     die "your tailnet has HTTPS certificates off, and the app connects only over https: in Tailscale's admin console, DNS → HTTPS Certificates → Enable, then rerun"
-  port="${KATABRAIN_PHONE_PORT:-}"
-  [[ -n "$port" ]] || port="$(kb_free_port "$KB_GATEWAY_CONTAINER_PORT")" ||
-    die "no free port near $KB_GATEWAY_CONTAINER_PORT on this machine"
+  port="$KATABRAIN_AGENT_PORT"
   proxy="$(kb_phone_served "$dns")"
-  [[ -z "$proxy" || "$proxy" == "http://127.0.0.1:$port" ]] ||
+  [[ -z "$proxy" || "$proxy" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] ||
     die "Tailscale already serves $proxy at https://$dns; free it first (tailscale serve status)"
 
-  step "Publishing the agent's gateway to this machine only"
-  KATABRAIN_PHONE_HOST="$dns" KATABRAIN_PHONE_PORT="$port"
+  step "Letting Tailscale Serve through to the gateway"
+  KATABRAIN_PHONE_HOST="$dns"
   kb_write_settings
-  # Bound inside the container (it listens on the container's loopback by
-  # default), so Docker's port on 127.0.0.1 reaches it.
-  kb_agent_oc config set gateway.bind '"lan"' --strict-json >/dev/null || die "OpenClaw did not take gateway.bind"
-  kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
-    die "the agent did not come back; ./kb compose logs agent"
   kb_phone_trust_proxy || true
   kb_agent_settle
-  ok "the gateway listens on 127.0.0.1:$port of this machine"
+  ok "the gateway (127.0.0.1:$port on this machine) trusts Tailscale Serve's forwarded requests"
 
   step "Giving it an address on your tailnet"
-  kb_tailscale serve --bg --https="$KB_PHONE_SERVE_PORT" "http://127.0.0.1:$port" >/dev/null 2>&1 ||
+  kb_phone_serve ||
     die "tailscale serve failed; run: tailscale serve --bg --https=$KB_PHONE_SERVE_PORT http://127.0.0.1:$port"
   ok "https://$dns reaches the gateway from your tailnet only (Tailscale Serve, not Funnel)"
   say "  On the phone: Tailscale signed in to the same account, and OpenClaw's app"
@@ -152,15 +154,12 @@ kb_phone_disable() {
       warn "tailscale serve could not stop; run: tailscale serve --https=$KB_PHONE_SERVE_PORT off"
     ok "https://$KATABRAIN_PHONE_HOST no longer reaches it"
   fi
-  step "Closing the gateway to this machine"
-  KATABRAIN_PHONE_HOST="" KATABRAIN_PHONE_PORT=""
+  step "No longer trusting Tailscale Serve's forwarded requests"
+  KATABRAIN_PHONE_HOST=""
   kb_write_settings
-  kb_agent_oc config set gateway.bind '"loopback"' --strict-json >/dev/null || die "OpenClaw did not take gateway.bind"
   kb_phone_untrust_proxy
-  kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
-    die "the agent did not come back; ./kb compose logs agent"
   kb_agent_settle
-  ok "the gateway listens inside its container only, as before"
+  ok "the gateway answers this machine only (127.0.0.1:$KATABRAIN_AGENT_PORT)"
   say "  Paired phones keep their pairing; remove one with ./kb openclaw devices list, then ./kb openclaw devices remove <id>."
 }
 
@@ -169,10 +168,10 @@ kb_phone_status() {
     say "Phone access is off. ./kb agent phone on serves the gateway to your tailnet."
     return 0
   fi
-  say "Phone access is on: https://$KATABRAIN_PHONE_HOST -> 127.0.0.1:$KATABRAIN_PHONE_PORT -> the gateway"
+  say "Phone access is on: https://$KATABRAIN_PHONE_HOST -> 127.0.0.1:$KATABRAIN_AGENT_PORT -> the gateway"
   local proxy
   proxy="$(kb_phone_served "$KATABRAIN_PHONE_HOST")"
-  if [[ "$proxy" == "http://127.0.0.1:$KATABRAIN_PHONE_PORT" ]]; then
+  if [[ "$proxy" == "http://127.0.0.1:$KATABRAIN_AGENT_PORT" ]]; then
     ok "Tailscale Serve sends https://$KATABRAIN_PHONE_HOST there"
   else
     warn "Tailscale Serve does not send https://$KATABRAIN_PHONE_HOST to it (${proxy:-nothing}); rerun ./kb agent phone on"

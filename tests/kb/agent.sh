@@ -2,9 +2,9 @@
 #
 # kb with the Telegram agent, against the stubs in tests/kb/stubs: setup asks
 # for the bot and an empty workspace repository, `kb up` registers the agent's
-# own client, starts it, onboards AlphaClaw through its API and finishes it,
-# and `kb agent pair` approves the owner's Telegram account. No secret may reach
-# a command line on the way.
+# own client, starts it (the container onboards itself from its Compose
+# secrets) and finishes it, and `kb agent pair` approves the owner's Telegram
+# account. No secret may reach a command line on the way.
 
 set -Eeuo pipefail
 
@@ -67,9 +67,10 @@ for want in KATABRAIN_AGENT=yes KATABRAIN_AGENT_REPO=you/agent-workspace KATABRA
 done
 [[ "$(keychain telegram-bot-token)" == "$BOT" && "$(keychain agent-github-pat)" == "$AGENT_PAT" ]] ||
   die "the agent's tokens are not in the store"
-for name in setup-password gateway-token webhook-token; do
+for name in gateway-token gog-keyring-password; do
   [[ "$(keychain "$name")" =~ ^[0-9a-f]{48,64}$ ]] || die "$name was not generated"
 done
+[[ ! -e "$STUB_DIR/keychain/com.katabrain.kbagent__setup-password" ]] || die "setup still generates AlphaClaw's dashboard password"
 grep -q 'bot@kb_test_bot\|bot @kb_test_bot' <<<"$out" || die "setup did not name the bot: $out"
 assert_no_secret_in_argv
 ok "setup checks the bot with Telegram and the workspace with GitHub, without a token on any command line"
@@ -87,28 +88,22 @@ ok "kb up registers the agent as its own OAuth client, secret in the store"
 
 grep -q '^profiles=agent$' "$STUB_DIR/docker-env.log" || die "Compose ran without the agent profile"
 grep -q 'compose .* build gbrain agent$' "$STUB_DIR/argv.log" || die "kb up did not build the brain and the agent (and so the client layer)"
-for var in SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET; do
+for var in GATEWAY_TOKEN AGENT_CLIENT_SECRET ANTHROPIC_API_KEY GOG_KEYRING_PASSWORD TELEGRAM_BOT_TOKEN \
+    AGENT_GITHUB_PAT AGENT_KEYS; do
   grep -qx "KATABRAIN_SECRET_$var" "$STUB_DIR/docker-env.log" || die "the agent's $var did not reach Compose"
 done
-if grep -qx 'KATABRAIN_SECRET_TELEGRAM_BOT_TOKEN\|KATABRAIN_SECRET_AGENT_GITHUB_PAT' "$STUB_DIR/docker-env.log"; then
-  die "onboarding-only tokens became container secrets"
+if grep -qx 'KATABRAIN_SECRET_SETUP_PASSWORD\|KATABRAIN_SECRET_WEBHOOK_TOKEN' "$STUB_DIR/docker-env.log"; then
+  die "AlphaClaw's dashboard password or webhook token still reaches Compose"
 fi
-ok "the agent's container gets its four secrets through Compose, and nothing more"
+grep -qx 'agent-port=3998 model=anthropic/claude-sonnet-5-5 repo=you/agent-workspace' "$STUB_DIR/docker-env.log" ||
+  die "Compose did not get the agent's port, model and repository: $(grep '^agent-port' "$STUB_DIR/docker-env.log" | tail -1)"
+ok "the agent's container gets its credentials as Compose secrets, and its model and repository"
 
-onboard="$(cat "$STUB_DIR/onboard.json")"
-for want in "\"ANTHROPIC_API_KEY\",\"value\":\"$ANTHROPIC\"" "\"GITHUB_TOKEN\",\"value\":\"$AGENT_PAT\"" \
-    '"GITHUB_WORKSPACE_REPO","value":"you/agent-workspace"' "\"TELEGRAM_BOT_TOKEN\",\"value\":\"$BOT\"" \
-    '"modelKey":"anthropic/claude-sonnet-5-5"'; do
-  [[ "$onboard" == *"$want"* ]] || die "the onboarding request lacks $want"
-done
-jq -e . "$STUB_DIR/onboard.json" >/dev/null || die "the onboarding request is not valid JSON"
-if [[ "$onboard" == *"$PAT"* ]]; then die "the knowledge token was sent to the agent"; fi
-assert_no_secret_in_argv "$(keychain setup-password)" client-secret-TESTONLY-telegram-agent
-prepare_line="$(grep -n 'katabrain-agent-prepare' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1)"
-onboard_line="$(grep -n 'api/onboard$' "$STUB_DIR/argv.log" | head -1 | cut -d: -f1 || true)"
-[[ -n "$prepare_line" && -n "$onboard_line" ]] && (( prepare_line < onboard_line )) ||
-  die "the credential store was not prepared before onboarding"
-ok "onboarding sends AlphaClaw the model key, the workspace token and the bot token, as its wizard does"
+if grep -q 'api/onboard\|api/auth/login\|katabrain-agent-prepare' "$STUB_DIR/argv.log"; then
+  die "kb up still onboards through AlphaClaw's API"
+fi
+assert_no_secret_in_argv "$(keychain gateway-token)" "$(keychain gog-keyring-password)" client-secret-TESTONLY-telegram-agent
+ok "kb up leaves onboarding to the container, and no secret reaches a command line"
 
 grep -q 'exec -T agent katabrain-agent-finish' "$STUB_DIR/argv.log" || die "the agent was not finished"
 grep -q 'compose .*restart agent' "$STUB_DIR/argv.log" || die "a changed session bootstrap did not restart the agent"
@@ -119,8 +114,7 @@ ok "kb up finishes the agent, restarts it for the new bootstrap, and points at p
 : > "$STUB_DIR/argv.log"
 out="$(kb up 2>&1)" || die "a second kb up failed: $out"
 if grep -q 'register-client' "$STUB_DIR/argv.log"; then die "a second kb up registered the agent again"; fi
-grep -q 'the agent is onboarded' <<<"$out" || die "a second kb up onboarded again: $out"
-ok "a second kb up neither re-registers nor re-onboards"
+ok "a second kb up does not register the agent again"
 
 # Compose does not see a secret's value; the digests in the services' labels do.
 rev() { grep "^KATABRAIN_REV_$1=" "$STUB_DIR/docker-env.log" | tail -n 1 | cut -d= -f2; }
@@ -221,18 +215,15 @@ rm "$STUB_DIR/tailscale-status"
 : > "$STUB_DIR/docker-env.log"
 out="$(kb agent phone on 2>&1)" || die "phone on failed: $out"
 grep -qx 'KATABRAIN_PHONE_HOST=mac.tailtest.ts.net' "$settings" || die "the tailnet name was not recorded"
-port="$(sed -n 's/^KATABRAIN_PHONE_PORT=//p' "$settings")"
-[[ "$port" =~ ^[0-9]+$ ]] || die "no gateway port was recorded: $port"
-grep -q 'exec -T agent katabrain-openclaw config set gateway.bind "lan" --strict-json' "$STUB_DIR/argv.log" ||
-  die "the gateway was not bound for the published port"
-grep -qx "phone-port=$port" "$STUB_DIR/docker-env.log" || die "Compose did not get the gateway's port"
+port=3998
+if grep -q 'compose .* up ' "$STUB_DIR/argv.log"; then die "phone on recreated the agent; its gateway is already published"; fi
 grep -qF 'katabrain-openclaw config set gateway.trustedProxies ["172.30.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
   die "the gateway does not trust the Docker network's gateway, where Tailscale Serve's requests come from"
 grep -q 'katabrain-agent-finish --settle' "$STUB_DIR/argv.log" || die "kb's own config change was not settled"
 [[ "$(cat "$STUB_DIR/serve")" == "http://127.0.0.1:$port" ]] || die "Tailscale Serve does not point at the gateway: $(cat "$STUB_DIR/serve")"
 ! grep -qi funnel "$STUB_DIR/argv.log" || die "phone access used Funnel"
 grep -q 'https://mac.tailtest.ts.net reaches the gateway' <<<"$out" || die "the address was not given: $out"
-ok "phone on needs Tailscale's HTTPS, binds and publishes the gateway on loopback, and serves it to the tailnet only"
+ok "phone on needs Tailscale's HTTPS, and serves the agent's published gateway to the tailnet only"
 
 out="$(kb agent phone pair 2>&1)" || die "phone pair failed: $out"
 grep -q 'exec -T agent katabrain-openclaw qr --url wss://mac.tailtest.ts.net$' "$STUB_DIR/argv.log" ||
@@ -240,20 +231,25 @@ grep -q 'exec -T agent katabrain-openclaw qr --url wss://mac.tailtest.ts.net$' "
 ok "phone pair makes a setup code for the tailnet address"
 
 # kb up adds the network's new gateway address when Docker gave it another one,
-# beside what is there (AlphaClaw's 127.0.0.1), and leaves a right list alone.
+# beside what is there (an address the owner trusts), and leaves a right list
+# alone.
 printf '172.31.0.1' > "$STUB_DIR/netgw.kbagent-agent-1"
 printf '["127.0.0.1"]' > "$STUB_DIR/config.gateway.trustedProxies"
 : > "$STUB_DIR/argv.log"
 kb up >/dev/null 2>&1 || die "kb up with phone access on failed"
 grep -qF 'config set gateway.trustedProxies ["127.0.0.1","172.31.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
-  die "kb up did not add the network's new gateway beside AlphaClaw's entry: $(grep trustedProxies "$STUB_DIR/argv.log" | tail -1)"
+  die "kb up did not add the network's new gateway beside the owner's entry: $(grep trustedProxies "$STUB_DIR/argv.log" | tail -1)"
 printf '["127.0.0.1","172.31.0.1"]' > "$STUB_DIR/config.gateway.trustedProxies"
 : > "$STUB_DIR/argv.log"
 kb up >/dev/null 2>&1 || die "kb up with phone access on failed"
 ! grep -q 'config set gateway.trustedProxies' "$STUB_DIR/argv.log" || die "kb up rewrote a trusted-proxy list that was already right"
 rm "$STUB_DIR/netgw.kbagent-agent-1"
 printf '["127.0.0.1","172.30.0.1"]' > "$STUB_DIR/config.gateway.trustedProxies"
-ok "kb up keeps the agent network's current gateway trusted, beside AlphaClaw's own entry"
+# A route an earlier release made to a port of its own follows the agent's.
+printf 'http://127.0.0.1:18790' > "$STUB_DIR/serve"
+kb up >/dev/null 2>&1 || die "kb up with an old phone route failed"
+[[ "$(cat "$STUB_DIR/serve")" == "http://127.0.0.1:3998" ]] || die "kb up did not move Serve to the agent's port: $(cat "$STUB_DIR/serve")"
+ok "kb up keeps the agent network's current gateway trusted, beside the owner's, and Serve on the agent's port"
 
 : > "$STUB_DIR/argv.log"
 out="$(kb agent talk realtime --lang pt-BR 2>&1)" || die "talk realtime failed: $out"
@@ -279,11 +275,97 @@ ok "talk reset starts each phone's conversation afresh, and nothing else"
 : > "$STUB_DIR/argv.log"
 out="$(kb agent phone off 2>&1)" || die "phone off failed: $out"
 [[ ! -f "$STUB_DIR/serve" ]] || die "Tailscale still serves the gateway"
-grep -q 'katabrain-openclaw config set gateway.bind "loopback" --strict-json' "$STUB_DIR/argv.log" || die "the gateway was not closed"
+if grep -q 'config set gateway.bind' "$STUB_DIR/argv.log"; then die "phone off rebound the gateway the dashboard uses"; fi
 grep -qF 'katabrain-openclaw config set gateway.trustedProxies ["127.0.0.1"] --strict-json' "$STUB_DIR/argv.log" ||
   die "phone off did not take only kb's address out of the trusted proxies"
 rm -f "$STUB_DIR/config.gateway.trustedProxies"
-grep -qx 'KATABRAIN_PHONE_HOST=' "$settings" && grep -qx 'KATABRAIN_PHONE_PORT=' "$settings" || die "the settings still name the phone route"
-ok "phone off stops Serve, closes the gateway and clears the settings"
+grep -qx 'KATABRAIN_PHONE_HOST=' "$settings" || die "the settings still name the phone route"
+if grep -q 'KATABRAIN_PHONE_PORT' "$settings"; then die "the retired phone port is still written"; fi
+ok "phone off stops Serve, stops trusting it, and clears the setting"
+
+# --- the dashboard -------------------------------------------------------------------
+
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" > "%s/opened"\n' "$STUB_DIR" > "$work/opener"
+chmod +x "$work/opener"
+out="$(KATABRAIN_OPEN_BIN="$work/opener" kb open agent 2>&1)" || die "kb open agent failed: $out"
+[[ "$(cat "$STUB_DIR/opened")" == "http://localhost:3998/#bootstrapToken=TESTONLY&bootstrapProfile=owner&gatewayUrl=ws%3A%2F%2Flocalhost%3A3998" ]] ||
+  die "the dashboard link does not point at this machine's port: $(cat "$STUB_DIR/opened")"
+assert_no_secret_in_argv "$(keychain gateway-token)"
+ok "kb open agent opens OpenClaw's one-time link on the published port, without the token"
+
+# --- the agent's own keys --------------------------------------------------------------
+
+out="$(kb agent keys 2>&1)" || die "keys list failed: $out"
+grep -q 'none yet' <<<"$out" || die "no keys was not said: $out"
+out="$(printf 'x\n' | kb agent keys set PATH 2>&1)" && die "a name that is no credential's was accepted: $out"
+out="$(printf 'x\n' | kb agent keys set ANTHROPIC_API_KEY 2>&1)" && die "a key kb provides itself was accepted: $out"
+: > "$STUB_DIR/docker-env.log"; : > "$STUB_DIR/argv.log"
+out="$(printf 'short\nsk-proj-TESTONLY-agent-key-000000\n' | kb agent keys set OPENAI_API_KEY 2>&1)" || die "keys set failed: $(printf "%s" "$out" | tail -5)"
+grep -q 'expected one line' <<<"$out" || die "a malformed value was not refused before the good one: $out"
+[[ "$(keychain agent-key-openai-api-key)" == sk-proj-TESTONLY-agent-key-000000 ]] || die "the key is not in the store"
+grep -qx 'KATABRAIN_AGENT_KEYS=OPENAI_API_KEY' "$settings" || die "the key's name is not in the settings"
+grep -qx 'agent-keys=OPENAI_API_KEY' "$STUB_DIR/docker-env.log" || die "the key did not reach the agent's Compose secret: $(grep -E '^(---|agent-keys)' "$STUB_DIR/docker-env.log" | tail -4) / $out"
+grep -q 'exec -T agent katabrain-agent-finish' "$STUB_DIR/argv.log" || die "the agent was not finished with its new key"
+assert_no_secret_in_argv sk-proj-TESTONLY-agent-key-000000
+printf 'tvly-TESTONLY-00000000\n' | kb agent keys set TAVILY_API_KEY >/dev/null 2>&1 || die "a second key failed"
+grep -qx 'KATABRAIN_AGENT_KEYS=OPENAI_API_KEY TAVILY_API_KEY' "$settings" || die "the second key's name was not added"
+kb agent keys remove OPENAI_API_KEY >/dev/null 2>&1 || die "keys remove failed"
+grep -qx 'KATABRAIN_AGENT_KEYS=TAVILY_API_KEY' "$settings" || die "the removed key's name stayed"
+[[ ! -e "$STUB_DIR/keychain/com.katabrain.kbagent__agent-key-openai-api-key" ]] || die "the removed key stayed in the store"
+ok "agent keys: only credential names kb does not provide, stored in the keychain, sent as one secret, never on a command line"
+
+# --- Google -------------------------------------------------------------------------------
+
+client_json="$work/client_secret.json"
+printf '{"installed":{"client_id":"TESTONLY.apps.googleusercontent.com","client_secret":"GOCSPX-TESTONLY"}}' > "$client_json"
+out="$(kb agent google client "$client_json" 2>&1)" || die "google client failed: $out"
+cmp -s "$client_json" "$STUB_DIR/gog-client" || die "the OAuth client did not reach gog on stdin"
+: > "$STUB_DIR/argv.log"
+out="$(printf 'not-a-url\n' | kb agent google add you@example.com 2>&1)" && die "a redirect that is not localhost was accepted: $out"
+redirect='http://localhost:51234/oauth2/callback?state=x&code=4/TESTONLY-code'
+out="$(printf '%s\n' "$redirect" | kb agent google add you@example.com --services gmail,calendar 2>&1)" || die "google add failed: $out"
+grep -q 'https://accounts.google.com/o/oauth2/auth' <<<"$out" || die "the sign-in link was not shown: $out"
+grep -qx 'finish you@example.com gmail,calendar' "$STUB_DIR/gog" || die "the sign-in was not finished for that account: $(cat "$STUB_DIR/gog")"
+[[ "$(cat "$STUB_DIR/gog-redirect")" == "$redirect" ]] || die "the redirect did not reach gog on stdin"
+assert_no_secret_in_argv "4/TESTONLY-code" "GOCSPX-TESTONLY"
+grep -qx 'KATABRAIN_GOOGLE_ACCOUNT=you@example.com' "$settings" || die "the account is not the agent's default"
+jq -e '.agents.main.allowlist[] | select(.pattern == "/usr/local/bin/gog" and (.argPattern | test("gmail")))' \
+  "$STUB_DIR/approvals-set" >/dev/null || die "read-only gog commands were not allowed: $(cat "$STUB_DIR/approvals-set")"
+if jq -e '.agents.main.allowlist[] | select(.pattern == "/usr/local/bin/gog" and (.argPattern | test("send")))' "$STUB_DIR/approvals-set" >/dev/null; then
+  die "the gog rule lets the agent send mail without an approval"
+fi
+ok "google: the client and the browser's redirect reach gog on stdin, reading mail needs no approval, sending does"
+
+# --- an AlphaClaw agent, and a fresh one ---------------------------------------------------
+
+mkdir -p "$STUB_DIR/vol/kbagent_agent-data/.alphaclaw"
+printf 'OPENAI_API_KEY=sk-proj-TESTONLY-legacy-000000\nGITHUB_TOKEN=%s\nSETUP_PASSWORD=x\nGEMINI_API_KEY="AIzaTESTONLY000000"\nPATH=/evil\nEMPTY_KEY=\nALPHACLAW_ROOT_DIR=/data' "$AGENT_PAT" \
+  > "$STUB_DIR/vol/kbagent_agent-data/.env"
+out="$(kb up 2>&1)" && die "kb up started over an AlphaClaw volume: $out"
+grep -q './kb agent reset' <<<"$out" || die "an AlphaClaw volume did not point at kb agent reset: $out"
+[[ -d "$STUB_DIR/vol/kbagent_agent-data/.alphaclaw" ]] || die "kb up removed the AlphaClaw volume on its own"
+: > "$STUB_DIR/argv.log"
+out="$(KB_REPLACE_LEGACY_AGENT=1 kb up 2>&1)" || die "the update's kb up did not replace the AlphaClaw agent: $out"
+[[ ! -d "$STUB_DIR/vol/kbagent_agent-data/.alphaclaw" ]] || die "the AlphaClaw volume is still there"
+grep -qx 'KATABRAIN_TELEGRAM_CHAT_ID=' "$settings" && grep -qx 'KATABRAIN_GOOGLE_ACCOUNT=' "$settings" ||
+  die "the old agent's pairing and Google account are still recorded"
+[[ "$(keychain agent-key-openai-api-key)" == sk-proj-TESTONLY-legacy-000000 && "$(keychain agent-key-gemini-api-key)" == AIzaTESTONLY000000 ]] ||
+  die "the AlphaClaw agent's provider keys were not kept"
+grep -qx 'KATABRAIN_AGENT_KEYS=TAVILY_API_KEY OPENAI_API_KEY GEMINI_API_KEY' "$settings" ||
+  die "the kept keys are not the agent's: $(grep '^KATABRAIN_AGENT_KEYS=' "$settings")"
+grep -q 'kept the agent.s keys in .*: OPENAI_API_KEY GEMINI_API_KEY' <<<"$out" || die "the kept keys were not named: $out"
+assert_no_secret_in_argv sk-proj-TESTONLY-legacy-000000 AIzaTESTONLY000000
+grep -q 'exec -T agent katabrain-agent-finish' "$STUB_DIR/argv.log" || die "the fresh agent was not finished"
+ok "an AlphaClaw volume stops kb up, except in the update, which replaces it with a fresh agent"
+
+mkdir -p "$STUB_DIR/vol/kbagent_agent-data/.openclaw" "$STUB_DIR/vol/kbagent_gbrain-data"
+: > "$STUB_DIR/argv.log"
+out="$(printf 'n\n' | kb agent reset 2>&1)" && die "reset went ahead without a yes: $out"
+[[ -d "$STUB_DIR/vol/kbagent_agent-data/.openclaw" ]] || die "a refused reset removed the volume"
+out="$(kb agent reset --yes 2>&1)" || die "reset failed: $(tail -8 <<<"$out")"
+[[ -s "$work/config/backup.last" ]] || die "reset took no backup first"
+[[ ! -d "$STUB_DIR/vol/kbagent_agent-data/.openclaw" ]] || die "reset kept the agent's volume"
+grep -q 'Next: ./kb agent pair' <<<"$out" || die "reset did not point at pairing: $out"
+ok "agent reset asks, takes a backup, removes the agent's volume and starts a fresh agent"
 
 echo "all agent checks passed"

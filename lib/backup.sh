@@ -206,11 +206,20 @@ kb_backup_run() {
   # inside the file it opens.
   (
     umask 077
-    while IFS= read -r name; do
-      [[ "$name" != backup-passphrase ]] && kb_secret_in_use "$name" || continue
-      value="$(secret_get "$name")" || continue
-      printf '%s=%s\n' "$name" "$value"
-    done < <(secret_names) > "$work/secrets.env"
+    {
+      while IFS= read -r name; do
+        [[ "$name" != backup-passphrase ]] && kb_secret_in_use "$name" || continue
+        value="$(secret_get "$name")" || continue
+        printf '%s=%s\n' "$name" "$value"
+      done < <(secret_names)
+      # The agent's own keys (./kb agent keys).
+      if [[ "${KATABRAIN_AGENT:-}" == yes ]]; then
+        for name in ${KATABRAIN_AGENT_KEYS:-}; do
+          value="$(secret_get "$(kb_agent_key_secret "$name")")" || continue
+          printf 'agent-key-%s=%s\n' "$name" "$value"
+        done
+      fi
+    } > "$work/secrets.env"
   )
 
   local facts pages clients
@@ -223,7 +232,6 @@ kb_backup_run() {
     printf 'INSTANCE=%s\n' "$KB_INSTANCE"
     printf 'CREATED_AT=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'GBRAIN_VERSION=%s\n' "$GBRAIN_VERSION"
-    printf 'ALPHACLAW_VERSION=%s\n' "$ALPHACLAW_VERSION"
     printf 'OPENCLAW_VERSION=%s\n' "$OPENCLAW_VERSION"
     printf 'PAGES=%s\n' "${pages:-?}"
     printf 'CLIENTS=%s\n' "${clients:-?}"
@@ -390,18 +398,22 @@ kb_restore() {
   trap kb_backup_cleanup EXIT
   kb_restore_open "$file" "$work"
 
-  local created pages clients from_gbrain from_alphaclaw
+  local created pages clients from_gbrain from_openclaw
   created="$(kb_manifest "$work" CREATED_AT)" pages="$(kb_manifest "$work" PAGES)"
   clients="$(kb_manifest "$work" CLIENTS)" from_gbrain="$(kb_manifest "$work" GBRAIN_VERSION)"
-  from_alphaclaw="$(kb_manifest "$work" ALPHACLAW_VERSION)"
+  from_openclaw="$(kb_manifest "$work" OPENCLAW_VERSION)"
   ok "backup of \"$(kb_manifest "$work" INSTANCE)\" from $created: $pages pages, $clients clients, Gbrain $from_gbrain"
   # Gbrain's migrations only go forward: an older brain cannot open a newer
   # brain's database, while a newer one migrates an older database on start.
   if kb_version_newer "$from_gbrain" "$GBRAIN_VERSION"; then
     die "the backup comes from Gbrain $from_gbrain, newer than this checkout's $GBRAIN_VERSION; update the checkout first"
   fi
-  if [[ "$(kb_manifest "$work" AGENT)" == yes ]] && kb_version_newer "$from_alphaclaw" "$ALPHACLAW_VERSION"; then
-    die "the backup comes from AlphaClaw $from_alphaclaw, newer than this checkout's $ALPHACLAW_VERSION; update the checkout first"
+  # OpenClaw's state migrates forward only, like Gbrain's. A backup from
+  # before v0.3.0 holds an AlphaClaw agent, which this release does not run:
+  # its brain is restored, and the agent starts afresh.
+  if [[ "$(kb_manifest "$work" AGENT)" == yes && -z "$(kb_manifest "$work" ALPHACLAW_VERSION)" ]] &&
+      kb_version_newer "$from_openclaw" "$OPENCLAW_VERSION"; then
+    die "the backup comes from OpenClaw $from_openclaw, newer than this checkout's $OPENCLAW_VERSION; update the checkout first"
   fi
 
   if (( test )); then
@@ -549,9 +561,23 @@ kb_restore_live() {
 
   # Only the secrets kb knows, each in the shape kb expects: a backup is data
   # from outside this machine, and these values land in the secret store.
-  local line name value
+  local line name value key
   while IFS= read -r line; do
     name="${line%%=*}" value="${line#*=}"
+    # Secrets of AlphaClaw's dashboard and webhooks, in backups from before v0.3.0.
+    case "$name" in setup-password|webhook-token) continue ;; esac
+    if [[ "$name" =~ ^agent-key-([A-Z][A-Z0-9_]*)$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      name="$(kb_agent_key_secret "$key")"
+      if secret_shape "$name" "$value"; then
+        secret_has "$name" || secret_set "$name" "$value"
+        [[ " ${KATABRAIN_AGENT_KEYS:-} " == *" $key "* ]] ||
+          KATABRAIN_AGENT_KEYS="${KATABRAIN_AGENT_KEYS:+$KATABRAIN_AGENT_KEYS }$key"
+      else
+        warn "ignored the backup's agent key $key: it is not one line of printable characters"
+      fi
+      continue
+    fi
     if [[ "$name" == backup-passphrase ]] || ! secret_field "$name" 1 >/dev/null; then
       warn "ignored an entry the backup should not hold: ${name:0:40}"
       continue
@@ -564,6 +590,7 @@ kb_restore_live() {
       secret_set "$name" "$value"
     fi
   done < "$work/secrets.env"
+  kb_write_settings
   ok "secrets in $(kb_secret_store_name): the ones tied to the data restored, the rest kept"
 
   # Every secret the services need, before anything is replaced: the agent's
@@ -590,7 +617,11 @@ kb_restore_live() {
   kb_restore_volume "${KB_INSTANCE}_gbrain-data" "$KB_INSTANCE" gbrain-data "$work/gbrain-data.tar"
   # The restored checkout has a new directory identity: kb up re-stamps it.
   printf '%s\n' "$file" > "$KB_CONFIG_DIR/restamp.pending"
-  if [[ -f "$work/agent-data.tar" ]]; then
+  if [[ -f "$work/agent-data.tar" && -n "$(kb_manifest "$work" ALPHACLAW_VERSION)" ]]; then
+    warn "the backup's agent ran on AlphaClaw, which this release does not run: ./kb up starts a fresh agent (its brain is restored)"
+    KATABRAIN_TELEGRAM_CHAT_ID="" KATABRAIN_GOOGLE_ACCOUNT=""
+    kb_write_settings
+  elif [[ -f "$work/agent-data.tar" ]]; then
     kb_restore_volume "${KB_INSTANCE}_agent-data" "$KB_INSTANCE" agent-data "$work/agent-data.tar"
   fi
   kb_backup_cleanup
