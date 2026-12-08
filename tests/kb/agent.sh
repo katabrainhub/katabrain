@@ -116,6 +116,13 @@ out="$(kb up 2>&1)" || die "a second kb up failed: $out"
 if grep -q 'register-client' "$STUB_DIR/argv.log"; then die "a second kb up registered the agent again"; fi
 ok "a second kb up does not register the agent again"
 
+# An update never runs setup: kb up makes a generated secret a release added.
+rm "$STUB_DIR/keychain/com.katabrain.kbagent__gog-keyring-password"
+out="$(kb up 2>&1)" || die "kb up without a secret this release adds failed: $out"
+[[ "$(keychain gog-keyring-password)" =~ ^[0-9a-f]{48}$ ]] || die "kb up did not generate the missing gog-keyring-password"
+grep -q 'generated gog-keyring-password, which this release adds' <<<"$out" || die "the new secret was not reported: $out"
+ok "kb up generates a secret a release adds, for an install set up before it"
+
 # Compose does not see a secret's value; the digests in the services' labels do.
 rev() { grep "^KATABRAIN_REV_$1=" "$STUB_DIR/docker-env.log" | tail -n 1 | cut -d= -f2; }
 before_anthropic="$(rev ANTHROPIC_API_KEY)" before_gateway="$(rev GATEWAY_TOKEN)"

@@ -13,6 +13,7 @@ kb_cmd_up() {
   kb_brain_prepare
   kb_require_secret_store
   kb_guard_foreign_project
+  kb_make_missing_secrets
 
   step "Building and starting the brain (the first run builds the image: a few minutes)"
   # The first boot clones the knowledge repository before it serves, inside
