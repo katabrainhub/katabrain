@@ -153,11 +153,11 @@ services:
       start_interval: 5s
       retries: 3
 
-  # The Telegram agent: AlphaClaw (OpenClaw) with the Gbrain thin client. Only
+  # The Telegram agent: OpenClaw with the Gbrain thin client. Only
   # with the `agent` profile, which ./kb enables once setup has the agent.
   agent:
     profiles: [agent]
-    image: katabrain-local/agent:${ALPHACLAW_VERSION:?run through ./kb}-gbrain${GBRAIN_VERSION:?}
+    image: katabrain-local/agent:openclaw${OPENCLAW_VERSION:?run through ./kb}-gbrain${GBRAIN_VERSION:?}
     build:
       context: images/agent
       additional_contexts:
@@ -169,7 +169,6 @@ services:
         NODE_DIGEST: ${NODE_DIGEST:?}
         GBRAIN_VERSION: ${GBRAIN_VERSION:?}
         GBRAIN_COMMIT: ${GBRAIN_COMMIT:?}
-        ALPHACLAW_VERSION: ${ALPHACLAW_VERSION:?}
         OPENCLAW_VERSION: ${OPENCLAW_VERSION:?}
         GOG_VERSION: ${GOG_VERSION:?}
         GOG_SHA256_AMD64: ${GOG_SHA256_AMD64:?}
@@ -177,12 +176,16 @@ services:
     pull_policy: never
     labels:
       io.katabrain.kb: "1"
-      io.katabrain.secrets: "${KATABRAIN_REV_SETUP_PASSWORD-}.${KATABRAIN_REV_GATEWAY_TOKEN-}.${KATABRAIN_REV_WEBHOOK_TOKEN-}.${KATABRAIN_REV_AGENT_CLIENT_SECRET-}"
+      io.katabrain.secrets: "${KATABRAIN_REV_GATEWAY_TOKEN-}.${KATABRAIN_REV_AGENT_CLIENT_SECRET-}.${KATABRAIN_REV_ANTHROPIC_API_KEY-}.${KATABRAIN_REV_GOG_KEYRING_PASSWORD-}.${KATABRAIN_REV_TELEGRAM_BOT_TOKEN-}.${KATABRAIN_REV_AGENT_GITHUB_PAT-}.${KATABRAIN_REV_AGENT_KEYS-}"
     restart: unless-stopped
     environment:
-      PORT: "3000"
       TZ: ${KATABRAIN_TZ:-UTC}
-      ALPHACLAW_SETUP_URL: http://localhost:${KATABRAIN_AGENT_PORT:-3000}
+      # First boot only: the model the entrypoint onboards OpenClaw with.
+      KATABRAIN_AGENT_MODEL: ${KATABRAIN_AGENT_MODEL:-}
+      # The repository the hourly sync pushes the agent's workspace to.
+      KATABRAIN_AGENT_REPO: ${KATABRAIN_AGENT_REPO:-}
+      # The Google account gog uses unless told otherwise (./kb agent google).
+      GOG_ACCOUNT: ${KATABRAIN_GOOGLE_ACCOUNT:-}
       # The brain is http://localhost:<port> inside this container too, through
       # the entrypoint's relay over the default network: the agent never joins
       # the network Postgres is on. With remote access on, the relay is off
@@ -192,14 +195,19 @@ services:
       GBRAIN_REMOTE_MCP_URL: ${KATABRAIN_BRAIN_URL:?}/mcp
       GBRAIN_REMOTE_CLIENT_ID: ${KATABRAIN_AGENT_CLIENT_ID:-}
     secrets:
-      # Read by the entrypoint and inherited by AlphaClaw and the gateway, which
-      # run as the agent user (1001); readable by it so kb's programs in the
-      # agent can read them too. The agent's provider keys and bot token live in
-      # its own /data/.env.
-      - {source: setup_password, target: SETUP_PASSWORD, uid: "1001", mode: 0400}
+      # Owned by the agent user (1001), which runs the gateway and kb's
+      # programs in the agent. The upper-case ones are exported by the
+      # entrypoint and inherited by the gateway; the bot token and the
+      # workspace token stay files, read only by OpenClaw's Telegram channel
+      # and the hourly sync; agent-keys holds the keys of ./kb agent keys, a
+      # NAME=value line each. None of them is written to the agent's volume.
       - {source: gateway_token, target: OPENCLAW_GATEWAY_TOKEN, uid: "1001", mode: 0400}
-      - {source: webhook_token, target: WEBHOOK_TOKEN, uid: "1001", mode: 0400}
       - {source: agent_client_secret, target: GBRAIN_REMOTE_CLIENT_SECRET, uid: "1001", mode: 0400}
+      - {source: anthropic_api_key, target: ANTHROPIC_API_KEY, uid: "1001", mode: 0400}
+      - {source: gog_keyring_password, target: GOG_KEYRING_PASSWORD, uid: "1001", mode: 0400}
+      - {source: telegram_bot_token, target: telegram-bot-token, uid: "1001", mode: 0400}
+      - {source: agent_github_pat, target: workspace-github-token, uid: "1001", mode: 0400}
+      - {source: agent_keys, target: agent-keys, uid: "1001", mode: 0400}
     depends_on:
       gbrain:
         condition: service_healthy
@@ -213,14 +221,13 @@ services:
       # wrote it.
       - ${KATABRAIN_AGENT_TOOLS_DIR:?run through ./kb}:/opt/owner-tools:ro
     ports:
-      - "127.0.0.1:${KATABRAIN_AGENT_PORT:-3000}:3000"
-      # The gateway, for `kb agent phone`. Off, it stays bound to the
-      # container's loopback, so this port (0: any free one) answers nothing.
-      - "127.0.0.1:${KATABRAIN_PHONE_PORT:-0}:18789"
-    # OpenClaw 2026.10's gateway settles near 2 GB (its worker threads and the
-    # agent's memory index), plus spikes from the dashboard's subprocesses. The
-    # cap restarts the container rather than push the host into swap; kb's
-    # alerts warn at 85% of it.
+      # The gateway (the Control UI, and the phone app through
+      # `kb agent phone`), on this machine's loopback only. It listens on the
+      # container's network so Docker can publish it; it asks for its token.
+      - "127.0.0.1:${KATABRAIN_AGENT_PORT:-3000}:18789"
+    # OpenClaw 2026.12's gateway settles near 1.7 GB (its worker threads and
+    # the agent's memory index), plus spikes. The cap restarts the container
+    # rather than push the host into swap; kb's alerts warn at 85% of it.
     mem_limit: 4g
     # Starts as root for the entrypoint's first steps, which then runs the
     # agent as its own user without capabilities
@@ -230,7 +237,9 @@ services:
     cap_drop: [AUDIT_WRITE, MKNOD, NET_RAW, SETFCAP, SYS_CHROOT]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]
+      # Liveness, not readiness: /readyz also fails while a channel (Telegram)
+      # cannot connect, which kb reports (./kb status) rather than restart over.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:18789/healthz"]
       interval: 60s
       timeout: 10s
       start_period: 180s
@@ -320,13 +329,17 @@ secrets:
     environment: KATABRAIN_SECRET_ADMIN_TOKEN
   github_pat:
     environment: KATABRAIN_SECRET_GITHUB_PAT
-  setup_password:
-    environment: KATABRAIN_SECRET_SETUP_PASSWORD
   gateway_token:
     environment: KATABRAIN_SECRET_GATEWAY_TOKEN
-  webhook_token:
-    environment: KATABRAIN_SECRET_WEBHOOK_TOKEN
   agent_client_secret:
     environment: KATABRAIN_SECRET_AGENT_CLIENT_SECRET
+  gog_keyring_password:
+    environment: KATABRAIN_SECRET_GOG_KEYRING_PASSWORD
+  telegram_bot_token:
+    environment: KATABRAIN_SECRET_TELEGRAM_BOT_TOKEN
+  agent_github_pat:
+    environment: KATABRAIN_SECRET_AGENT_GITHUB_PAT
+  agent_keys:
+    environment: KATABRAIN_SECRET_AGENT_KEYS
   tunnel_token:
     environment: KATABRAIN_SECRET_TUNNEL_TOKEN

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # agent-selfcheck: workspace sync, governing files, thin-client and exec-policy
-# digest for the AlphaClaw agent.
+# digest for the KataBrain agent (OpenClaw).
 #
 # Wired by entrypoint.sh: run once at boot and hourly at :30 from
 # /etc/cron.d/katabrain-selfcheck, appending to /data/agent-selfcheck.log on the
@@ -12,7 +12,8 @@
 #
 # Scope, stated honestly: it runs inside the container, so it reports nothing
 # when the container is not running, and it alerts only if
-# KATABRAIN_SELFCHECK_WEBHOOK is set in /data/.env; otherwise it is log-only.
+# KATABRAIN_SELFCHECK_WEBHOOK is set; otherwise it is log-only (kb's own alerts
+# read its verdict).
 #
 # What one deployment expects (channels, plugins, allowlist entries, the audio
 # pin, governed files) comes from KATABRAIN_* variables, read in the section
@@ -32,7 +33,9 @@ if [[ -r /usr/local/lib/katabrain/as-agent.sh ]]; then
 fi
 
 readonly OPENCLAW_DIR="${OPENCLAW_DIR_OVERRIDE:-/data/.openclaw}"
-readonly ENV_FILE="${AGENT_ENV_FILE:-/data/.env}"
+readonly SYNC_BIN="${KATABRAIN_SYNC_BIN:-/usr/local/bin/katabrain-agent-sync}"
+readonly SYNC_CRON_FILE="${KATABRAIN_SYNC_CRON_FILE:-/etc/cron.d/katabrain-agent-sync}"
+readonly GOG_DIR="${GOG_CONFIG_DIR:-/data/.config/gogcli}"
 
 # The hourly sync runs at :00. Two hours allows one missed tick before reporting:
 # a monitor that alerts on a single blip gets muted.
@@ -42,12 +45,12 @@ readonly FETCH_MAX_AGE_SECONDS="${FETCH_MAX_AGE_SECONDS:-7200}"
 # workspace repository root.
 read -r -a GOVERNING_PATHS <<<"${KATABRAIN_GOVERNING_PATHS:-workspace/AGENTS.md workspace/USER.md workspace/IDENTITY.md workspace/SOUL.md workspace/hooks/katabrain workspace/skills/capture workspace/skills/query openclaw.json}"
 
-# AlphaClaw's git-sync commits everything under this author, so it identifies
-# the committer (the container), never the editor: the agent, AlphaClaw itself
-# rewriting openclaw.json after a UI toggle, or the owner through the UI all
-# look the same. The check therefore asks for review rather than declaring a
-# violation.
-readonly AGENT_AUTHOR="AlphaClaw Agent"
+# The sync (katabrain-agent-sync) commits everything under this author, so it
+# identifies the committer (the container), never the editor: the agent,
+# OpenClaw rewriting openclaw.json after a Control UI change, or the owner
+# through the UI all look the same. The check therefore asks for review rather
+# than declaring a violation.
+readonly AGENT_AUTHOR="${KATABRAIN_AGENT_AUTHOR:-KataBrain Agent}"
 
 # Commits before the baseline were reviewed. Accepting a reviewed change is
 # one line on the persistent volume, no rebuild:
@@ -67,9 +70,9 @@ boot_mode=0
 for arg in "$@"; do
   case "$arg" in
     --fetch) do_fetch=1 ;;
-    # The entrypoint runs this before `alphaclaw start`, which installs its own
-    # cron entry and starts the cron daemon; at boot those are legitimately
-    # absent, and an always-red check is a muted check.
+    # The entrypoint runs this before the gateway starts; what only exists
+    # once it runs is legitimately absent then, and an always-red check is a
+    # muted check.
     --boot)  boot_mode=1 ;;
     *) printf '[agent-selfcheck] unknown argument: %s\n' "$arg" >&2; exit 64 ;;
   esac
@@ -123,36 +126,24 @@ if (( had_fetch_head )); then
   age=$(( now - fetched_at ))
   log "sync: last pull $(date -u -d "@$fetched_at" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo unknown) (${age}s ago)"
   if (( age > FETCH_MAX_AGE_SECONDS )); then
-    note_degraded "no successful pull in ${age}s (limit ${FETCH_MAX_AGE_SECONDS}s); the hourly workspace sync is not completing. Reproduce cron's environment to diagnose: env -i HOME=/root SHELL=/bin/bash PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash $OPENCLAW_DIR/.alphaclaw/hourly-git-sync.sh"
+    note_degraded "no successful pull in ${age}s (limit ${FETCH_MAX_AGE_SECONDS}s); the hourly workspace sync is not completing. Its log is /data/openclaw-hourly-sync.log; run it once by hand: ./kb compose exec agent katabrain-agent-sync"
   fi
 else
   note_degraded "no FETCH_HEAD at $fetch_head; this checkout has never completed a pull, so the hourly sync has never worked"
 fi
 
-# --- The cron environment ------------------------------------------------------
+# --- The cron plumbing ------------------------------------------------------------
 #
-# cron does not inherit ALPHACLAW_ROOT_DIR from the image, and AlphaClaw's
-# boot-time cron writer omits it. Without it, git-sync resolves its root to
-# $HOME/.alphaclaw and aborts before pulling. /data/.env is what holds the fix;
-# a cron entry that sets it is accepted too, in case upstream fixes the writer.
-
-root_dir_ok=0
-if [[ -f "$ENV_FILE" ]] && grep -q '^ALPHACLAW_ROOT_DIR=' "$ENV_FILE"; then
-  root_dir_ok=1
-  log "cron env: ALPHACLAW_ROOT_DIR present in $ENV_FILE"
-elif grep -rq '^ALPHACLAW_ROOT_DIR=' /etc/cron.d/ 2>/dev/null; then
-  root_dir_ok=1
-  log "cron env: ALPHACLAW_ROOT_DIR present in /etc/cron.d"
-fi
-(( root_dir_ok )) || note_degraded "ALPHACLAW_ROOT_DIR is set in neither $ENV_FILE nor /etc/cron.d; under cron, git-sync aborts before pulling with the misleading 'No git repository at /data/.openclaw'. Add ALPHACLAW_ROOT_DIR=/data to $ENV_FILE."
+# The entrypoint writes both cron entries and starts the daemon before this
+# runs at boot; afterwards, a missing one means nothing will sync.
 
 if (( boot_mode )); then
-  log "cron: plumbing checks skipped (--boot); AlphaClaw installs its cron entry and starts the daemon after this runs"
+  log "cron: plumbing checks skipped (--boot)"
 else
-  if [[ -f /etc/cron.d/openclaw-hourly-sync ]]; then
-    log "cron: /etc/cron.d/openclaw-hourly-sync present"
+  if [[ -f "$SYNC_CRON_FILE" ]]; then
+    log "cron: $SYNC_CRON_FILE present"
   else
-    note_degraded "/etc/cron.d/openclaw-hourly-sync is missing; nothing will run the workspace sync"
+    note_degraded "$SYNC_CRON_FILE is missing; nothing will run the workspace sync"
   fi
 
   if pgrep -x cron >/dev/null 2>&1; then
@@ -240,7 +231,7 @@ elif git -C "$OPENCLAW_DIR" merge-base --is-ancestor "$GOVERNING_BASELINE" HEAD 
     agent_commits=0
   fi
   if [[ "$agent_commits" =~ ^[0-9]+$ ]] && (( agent_commits > 0 )); then
-    note_degraded "$agent_commits container-authored commit(s) since $GOVERNING_BASELINE touch governing files and NEED REVIEW. git-sync commits everything as '$AGENT_AUTHOR', so this names the committer, not the editor: AlphaClaw rewriting openclaw.json after a UI toggle looks identical. Review: git -C $OPENCLAW_DIR log -p $range -- ${GOVERNING_PATHS[*]} ; if accepted, record the reviewed head in $OPENCLAW_DIR/.governing-baseline"
+    note_degraded "$agent_commits container-authored commit(s) since $GOVERNING_BASELINE touch governing files and NEED REVIEW. The sync commits everything as '$AGENT_AUTHOR', so this names the committer, not the editor: OpenClaw rewriting openclaw.json after a Control UI change looks identical. Review: ./kb agent review"
   else
     log "governing files: nothing to review since $GOVERNING_BASELINE"
   fi
@@ -327,7 +318,7 @@ read -r -a EXPECTED_ALLOWLIST <<<"${KATABRAIN_EXPECT_EXEC_ALLOWLIST:-/opt/gbrain
 # A legacy file beside the database means the boot import did not complete, and
 # OpenClaw blocks exec approvals until it does.
 if [[ -f "$EXEC_APPROVALS_LEGACY" ]]; then
-  note_degraded "$EXEC_APPROVALS_LEGACY is still present; OpenClaw blocks exec approvals until 'openclaw doctor --fix' imports it. AlphaClaw runs that at boot, so a file left behind means the import failed; check the boot log."
+  note_degraded "$EXEC_APPROVALS_LEGACY is still present; OpenClaw blocks exec approvals until 'openclaw doctor --fix' imports it, which it runs only while the gateway is stopped."
 fi
 
 if [[ -f "$EXEC_APPROVALS_DB" ]]; then
@@ -402,22 +393,21 @@ fi
 
 # --- The agent's own user --------------------------------------------------------
 #
-# AlphaClaw and the gateway run as the agent user, and what it may run but must
-# not change is not writable by it (docs/adr/0001-agent-privileges.md). Skipped
-# at boot, before AlphaClaw starts, and outside the image.
+# The gateway runs as the agent user, and what it may run but must not change
+# is not writable by it (docs/adr/0001-agent-privileges.md). Skipped at boot,
+# before the gateway starts, and outside the image.
 
 AGENT_USER="${KATABRAIN_AGENT_USER:-agent}"
 if (( ! ${boot_mode:-0} )) && id -u "$AGENT_USER" >/dev/null 2>&1; then
-  # The processes themselves: tini (pid 1) carries "alphaclaw start" as its
-  # argument, so a looser pattern finds it.
-  as_root="$(pgrep -u 0 -f '^(node [^ ]*alphaclaw start|openclaw-gateway|node [^ ]*openclaw gateway run)' 2>/dev/null | head -3 | tr '\n' ' ')"
+  # The process itself, by its own name or its command line.
+  as_root="$(pgrep -u 0 -f '^(openclaw-gateway|([^ ]*/)?node [^ ]*openclaw(\.mjs)? gateway run)' 2>/dev/null | head -3 | tr '\n' ' ')"
   if [[ -n "$as_root" ]]; then
-    note_degraded "AlphaClaw or the gateway runs as root (pid $as_root); it should run as $AGENT_USER, so it cannot change its own tools"
+    note_degraded "the gateway runs as root (pid $as_root); it should run as $AGENT_USER, so it cannot change its own tools"
   else
-    log "user: AlphaClaw and the gateway run as $AGENT_USER"
+    log "user: the gateway runs as $AGENT_USER"
   fi
   if [[ "$(id -u)" == "$(id -u "$AGENT_USER")" ]]; then
-    for tool in /opt/gbrain/bin/gbrain /usr/local/bin/git /usr/local/bin/systemctl; do
+    for tool in /opt/gbrain/bin/gbrain /usr/local/bin/gog "$SYNC_BIN" /usr/local/bin/katabrain-openclaw; do
       [[ -e "$tool" && -w "$tool" ]] && note_degraded "$tool is writable by $AGENT_USER, so the agent could change a program it runs"
     done
   fi
@@ -441,10 +431,10 @@ fi
 
 # --- Google Workspace ------------------------------------------------------------
 #
-# AlphaClaw's Gmail, Calendar and Drive run gog, which the image carries; without
-# it they fail while Google still shows as connected.
+# OpenClaw's gog skill (Gmail, Calendar, Drive) runs gog, which the image
+# carries; without it they fail while Google still shows as signed in.
 
-if [[ -f "$OPENCLAW_DIR/gogcli/credentials.json" ]]; then
+if [[ -f "$GOG_DIR/credentials.json" ]]; then
   if [[ -x /usr/local/bin/gog ]]; then
     log "google: gog is installed"
   else
@@ -455,11 +445,11 @@ fi
 # --- openclaw.json reviewed invariants ------------------------------------------
 #
 # A reviewed value in openclaw.json has no defender. The file is co-owned: the
-# owner edits it, AlphaClaw rewrites parts of it, and `channels remove --delete`
+# owner edits it, OpenClaw rewrites parts of it, and `channels remove --delete`
 # followed by a re-add rebuilds a whole channel block from defaults, silently
 # dropping reviewed keys. So this asserts a small table of DECIDED values and
 # deliberately does not validate the rest: most of the file is legitimately
-# AlphaClaw's, and a check that objects to normal platform behavior gets muted.
+# OpenClaw's, and a check that objects to normal platform behavior gets muted.
 
 CONFIG_FILE="$OPENCLAW_DIR/openclaw.json"
 
@@ -469,8 +459,8 @@ CONFIG_FILE="$OPENCLAW_DIR/openclaw.json"
 read -r -a EXPECTED_CHANNEL_POSTURE <<<"${KATABRAIN_EXPECT_CHANNELS:-telegram}"
 
 # Ids that must stay in `plugins.allow`. When that list is set it is a hard
-# gate: an unlisted plugin stays installed and inert while AlphaClaw's UI still
-# reports it enabled.
+# gate: an unlisted plugin stays installed and inert while a UI that reads the
+# config still reports it enabled.
 read -r -a EXPECTED_PLUGINS_ALLOW <<<"${KATABRAIN_EXPECT_PLUGINS_ALLOW:-}"
 
 # Official plugins installed on the persistent volume (npm packages, e.g.
@@ -570,7 +560,7 @@ PY
     if compgen -G "$npm_root/*/node_modules/$pkg/package.json" >/dev/null 2>&1; then
       log "config: plugin $pkg present on the persistent volume"
     else
-      note_degraded "plugin '$pkg' is not installed under $npm_root. It is not in the image, so a replacement volume comes up without it. Reinstall the release equal to the gateway's OpenClaw version through katabrain-openclaw, which sets ALPHACLAW_ROOT_DIR=/data OPENCLAW_STATE_DIR=/data/.openclaw (a bare openclaw installs under /root, gone on restart): ./kb openclaw plugins install $pkg@<gateway version> --pin"
+      note_degraded "plugin '$pkg' is not installed under $npm_root. It is not in the image, so a replacement volume comes up without it. Reinstall the release equal to the gateway's OpenClaw version: ./kb openclaw plugins install $pkg@<gateway version> --pin"
     fi
   done
 
@@ -579,7 +569,7 @@ PY
   # OpenClaw records every write to openclaw.json in `state/openclaw.sqlite`,
   # table `diagnostic_events`, scope `config-audit`: `config.write` rows from its
   # own writers (argv, `suspicious`) and `config.external` rows for edits by
-  # anything else, such as AlphaClaw's UI. Both name the changed paths, never the
+  # anything else, such as a hand edit. Both name the changed paths, never the
   # values. Reported, never asserted: a write is normal, and the value is
   # attribution when something HAS drifted.
   audit_db="$OPENCLAW_DIR/state/openclaw.sqlite"
@@ -635,15 +625,11 @@ log "DEGRADED: ${#degraded[@]} condition(s) above need attention"
 
 # --- Alert, if a webhook is configured -------------------------------------------
 #
-# Optional. KATABRAIN_SELFCHECK_WEBHOOK in /data/.env takes a Discord-compatible
-# webhook URL ({"content": ...}). Read with grep rather than by sourcing
-# /data/.env, which holds every other credential too.
+# Optional. KATABRAIN_SELFCHECK_WEBHOOK, from the container's environment
+# (the entrypoint copies it into the hourly run), takes a Discord-compatible
+# webhook URL ({"content": ...}).
 
-webhook=""
-if [[ -f "$ENV_FILE" ]]; then
-  webhook="$(grep -m1 '^KATABRAIN_SELFCHECK_WEBHOOK=' "$ENV_FILE" 2>/dev/null | cut -d= -f2-)"
-  webhook="${webhook%\"}"; webhook="${webhook#\"}"
-fi
+webhook="${KATABRAIN_SELFCHECK_WEBHOOK:-}"
 
 if [[ -n "$webhook" ]]; then
   # Truncated: Discord rejects payloads over 2000 characters, and a rejected

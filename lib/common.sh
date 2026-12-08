@@ -27,6 +27,21 @@ next() { [[ -n "${KB_NESTED:-}" ]] || printf '\n%sNext:%s %s\n' "$KB_BOLD" "$KB_
 # way; its "Next:" line is left to the command that called it.
 kb_self() { KB_NESTED=1 "$KB_ROOT/kb" "$@"; }
 
+# kb_open_url <url>: opens it in this machine's browser; fails where there is
+# none (a server, an SSH session). KATABRAIN_OPEN_BIN stands in for the opener
+# (the tests').
+kb_open_url() {
+  if [[ -n "${KATABRAIN_OPEN_BIN:-}" ]]; then
+    "$KATABRAIN_OPEN_BIN" "$1"
+  elif [[ "$(uname -s)" == Darwin ]]; then
+    open "$1"
+  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
+    xdg-open "$1" >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
 # Prompts read from stdin, so the same code serves a terminal and a test. At
 # the end of input they fail rather than loop on an empty answer.
 ask() {
@@ -97,7 +112,11 @@ kb_read_env_file() {
     key="${line%%=*}" value="${line#*=}"
     allowed=0
     for k in "$@"; do [[ "$k" == "$key" ]] && allowed=1; done
-    (( allowed )) || die "$file: unexpected key $key"
+    if (( ! allowed )); then
+      # A setting an earlier release wrote and this one no longer uses.
+      [[ " ${KB_RETIRED_SETTING_KEYS[*]} " == *" $key "* ]] && continue
+      die "$file: unexpected key $key"
+    fi
     printf -v "$key" '%s' "$value"
     export "${key?}"
   done < "$file"
@@ -110,8 +129,12 @@ readonly KB_SETTING_KEYS=(
   KATABRAIN_AGENT KATABRAIN_AGENT_PORT KATABRAIN_AGENT_REPO KATABRAIN_AGENT_MODEL
   KATABRAIN_AGENT_CLIENT_ID KATABRAIN_TELEGRAM_BOT KATABRAIN_TELEGRAM_CHAT_ID
   KATABRAIN_BACKUP_DIR KATABRAIN_BACKUP_KEEP KATABRAIN_TUNNEL_HOSTNAME KATABRAIN_TUNNEL_VERIFIED
-  KATABRAIN_AGENT_SPEND_ALERT KATABRAIN_AGENT_TOOLS_DIR KATABRAIN_PHONE_HOST KATABRAIN_PHONE_PORT
+  KATABRAIN_AGENT_SPEND_ALERT KATABRAIN_AGENT_TOOLS_DIR KATABRAIN_PHONE_HOST
+  KATABRAIN_AGENT_KEYS KATABRAIN_GOOGLE_ACCOUNT
 )
+# Read and dropped: the phone used a port of its own before the agent's
+# gateway was published directly (v0.3.0).
+readonly KB_RETIRED_SETTING_KEYS=(KATABRAIN_PHONE_PORT)
 
 kb_load_settings() {
   kb_read_env_file "$KB_SETTINGS" "${KB_SETTING_KEYS[@]}" ||
@@ -137,12 +160,12 @@ kb_write_settings() {
 
 readonly KB_PIN_KEYS=(
   GBRAIN_VERSION GBRAIN_COMMIT BUN_VERSION BUN_DIGEST NODE_VERSION NODE_DIGEST
-  ALPHACLAW_VERSION OPENCLAW_VERSION GOG_VERSION GOG_SHA256_AMD64 GOG_SHA256_ARM64
+  OPENCLAW_VERSION GOG_VERSION GOG_SHA256_AMD64 GOG_SHA256_ARM64
   PGVECTOR_IMAGE CLOUDFLARED_IMAGE
 )
 
 kb_load_pins() {
   kb_read_env_file "$KB_ROOT/versions.env" "${KB_PIN_KEYS[@]}" || die "versions.env is missing"
   KB_GBRAIN_IMAGE="katabrain-local/gbrain:$GBRAIN_VERSION"
-  KB_AGENT_IMAGE="katabrain-local/agent:$ALPHACLAW_VERSION-gbrain$GBRAIN_VERSION"
+  KB_AGENT_IMAGE="katabrain-local/agent:openclaw$OPENCLAW_VERSION-gbrain$GBRAIN_VERSION"
 }

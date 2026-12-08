@@ -35,3 +35,21 @@ katabrain_load_secrets() {
     export GBRAIN_DATABASE_URL="$DATABASE_URL"
   fi
 }
+
+# The agent's own provider and tool keys (./kb agent keys: an OpenAI key for
+# voice and memory search, a search API key, ...) arrive together in one
+# secret, /run/secrets/agent-keys, a NAME=value line each. Its name is not a
+# credential's, so katabrain_load_secrets leaves it alone; this exports each
+# line whose name looks like a credential and is not already set. A line is
+# data, never run as shell.
+katabrain_load_agent_keys() {
+  local file="${KATABRAIN_SECRETS_DIR:-/run/secrets}/agent-keys"
+  local line name
+  [[ -f "$file" && -r "$file" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == *=* ]] || continue
+    name="${line%%=*}"
+    [[ "$name" =~ ^[A-Z][A-Z0-9_]*(_KEY|_TOKEN|_SECRET|_PASSWORD)$ && -z "${!name+set}" ]] || continue
+    export "$name=${line#*=}"
+  done < "$file"
+}

@@ -16,7 +16,7 @@ meaning what was approved.
 
 ## Decision
 
-AlphaClaw, the OpenClaw gateway and everything they start run as `agent`
+The OpenClaw gateway and everything it starts run as `agent`
 (uid and gid 1001, home `/home/agent`), with no capabilities and no way to
 gain any (`setpriv --inh-caps=-all`, `no-new-privileges`).
 
@@ -27,15 +27,13 @@ boot it:
   or a `docker exec` as root);
 - installs the cron entries for the hourly workspace sync and the self-check,
   both running as `agent`, and starts cron;
-- starts the brain relay as `agent`, then execs AlphaClaw as `agent`.
+- starts the brain relay as `agent`; as `agent`, onboards OpenClaw on an empty
+  volume and applies the cautious exec policy; then execs the gateway as
+  `agent`.
 
-The image provides what AlphaClaw would otherwise write into `/usr/local/bin`
-when it starts (its `git` and `systemctl` shims), owned by root.
-`ALPHACLAW_SKIP_SYSTEM_CRON_INSTALL` keeps AlphaClaw from installing a cron
-entry of its own, which would run as root.
-
-kb's programs in the agent (finish, pair, prepare, the self-check,
-`katabrain-openclaw`, the version and spend readers) switch to `agent` when
+kb's programs in the agent (finish, pair, onboard, the sync, the self-check,
+`katabrain-openclaw`, `katabrain-gog`, the version and spend readers) switch
+to `agent` when
 started as root, so `docker compose exec` never leaves a root-owned file. The
 agent's Compose secrets are readable by uid 1001; the agent holds their values
 in its environment anyway.
@@ -47,8 +45,9 @@ remount it.
 
 The self-check asserts all of this:
 
-- AlphaClaw and the gateway do not run as root;
-- the Gbrain thin client and the shims are not writable by `agent`;
+- the gateway does not run as root;
+- the Gbrain thin client, gog, the sync and `katabrain-openclaw` are not
+  writable by `agent`;
 - `/opt/owner-tools` is read-only;
 - no allowlisted program lives under `/data`.
 

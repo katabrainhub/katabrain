@@ -1,14 +1,16 @@
 # shellcheck shell=bash
 #
-# kb agent: the Telegram agent (AlphaClaw / OpenClaw) beside the brain.
+# kb agent: the Telegram agent (OpenClaw) beside the brain.
 #
-# `kb up` brings it up in four steps, each skipped once done:
+# `kb up` brings it up in three steps, each skipped once done:
 #   1. register the agent's own OAuth client with the brain;
-#   2. start the agent container;
-#   3. onboard AlphaClaw through its own onboarding API, the one its web
-#      wizard calls, with the model key, bot token and workspace repository;
-#   4. finish: the thin client, the memory contract, the cautious exec policy
-#      (katabrain-agent-finish, inside the container).
+#   2. start the agent container, which onboards OpenClaw on its first boot
+#      (katabrain-agent-onboard: the model key, the bot token, the gateway
+#      token, all from Compose secrets) and applies the cautious exec policy
+#      on every boot;
+#   3. finish: the thin client, the memory contract, the exec allowlist, the
+#      first push of its workspace (katabrain-agent-finish, inside the
+#      container).
 # `kb agent pair` then lets your Telegram account talk to it.
 
 readonly KB_AGENT_CLIENT_NAME="telegram-agent"
@@ -21,13 +23,15 @@ kb_cmd_agent() {
   case "$sub" in
     pair) kb_agent_pair "$@" ;;
     finish) kb_brain_prepare; kb_require_secret_store; kb_agent_require_running; kb_agent_finish ;;
-    password) kb_agent_password "$@" ;;
     token) kb_agent_token "$@" ;;
     review) kb_agent_review "$@" ;;
     tools) kb_agent_tools "$@" ;;
+    keys) kb_agent_keys "$@" ;;
+    google) kb_agent_google "$@" ;;
     phone) kb_agent_phone "$@" ;;
     talk) kb_agent_talk "$@" ;;
-    *) die "usage: ./kb agent pair | finish | review | tools | phone | talk | password | token" ;;
+    reset) kb_agent_reset "$@" ;;
+    *) die "usage: ./kb agent pair | finish | review | tools | keys | google | phone | talk | token | reset" ;;
   esac
 }
 
@@ -46,7 +50,10 @@ kb_agent_up() {
   mkdir -p "$(kb_agent_tools_dir)" && chmod 0700 "$(kb_agent_tools_dir)" ||
     die "cannot create the agent's tools folder $(kb_agent_tools_dir)"
 
+  kb_agent_replace_legacy
+
   step "Starting the agent"
+  kb_agent_volume_exists || say "  Its first start sets OpenClaw up (about a minute)."
   kb_settle_health "$(kb_agent_container)"
   if ! kb_compose_secrets up --detach --wait --wait-timeout 600 agent; then
     warn "the agent did not become healthy; its last log lines:"
@@ -55,10 +62,101 @@ kb_agent_up() {
   fi
   ok "agent healthy on $(kb_agent_url)"
 
-  kb_agent_onboard
   kb_agent_finish
-  # Docker may have given the agent's network another address since.
-  if kb_phone_on && kb_phone_trust_proxy; then kb_agent_settle; fi
+  if kb_phone_on; then
+    # Docker may have given the agent's network another address since, and an
+    # earlier release served the phone from a port of its own.
+    if kb_phone_trust_proxy; then kb_agent_settle; fi
+    kb_phone_serve || warn "Tailscale Serve does not reach the agent; ./kb agent phone on"
+  fi
+}
+
+kb_agent_volume_exists() { "$KB_DOCKER" volume inspect "${KB_INSTANCE}_agent-data" >/dev/null 2>&1; }
+
+# An agent volume from before v0.3.0 holds AlphaClaw's state, which this
+# release does not run.
+kb_agent_legacy_volume() {
+  kb_agent_volume_exists || return 1
+  "$KB_DOCKER" run --rm --network none --user 0 --entrypoint sh \
+    --label com.docker.compose.project= --label com.docker.compose.service= \
+    -v "${KB_INSTANCE}_agent-data:/data:ro" "$KB_GBRAIN_IMAGE" \
+    -c 'test -d /data/.alphaclaw || test -f /data/.env' >/dev/null 2>&1
+}
+
+# The update to v0.3.0 replaces it (KB_REPLACE_LEGACY_AGENT, set by kb update,
+# after the backup it takes first); anywhere else kb stops and says how.
+kb_agent_replace_legacy() {
+  kb_agent_legacy_volume || return 0
+  [[ "${KB_REPLACE_LEGACY_AGENT:-}" == 1 ]] ||
+    die "this agent still runs on AlphaClaw, which KataBrain no longer uses; ./kb agent reset starts it afresh on OpenClaw (a backup is taken first; your brain is untouched)"
+  step "Replacing the AlphaClaw agent with a fresh OpenClaw one"
+  say "  Its conversations, automations, pairings and Google sign-in stay in the backup taken before the update."
+  kb_agent_import_legacy_keys
+  kb_agent_remove_data
+}
+
+# The provider and tool keys AlphaClaw kept in its volume (/data/.env) become
+# the agent's own keys, in the secret store; the ones kb provides itself, and
+# AlphaClaw's own, are left behind. Values travel through a pipe, never a
+# command line, and are never printed.
+readonly KB_LEGACY_SKIPPED_KEYS=" GITHUB_TOKEN TELEGRAM_BOT_TOKEN DISCORD_BOT_TOKEN SLACK_BOT_TOKEN SLACK_APP_TOKEN SETUP_PASSWORD WEBHOOK_TOKEN "
+kb_agent_import_legacy_keys() {
+  local line name value imported=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    name="${line%%=*}" value="${line#*=}"
+    value="${value%$'\r'}" value="${value#\"}" value="${value%\"}"
+    [[ "$line" == *=* ]] && kb_agent_key_valid "$name" && [[ "$KB_LEGACY_SKIPPED_KEYS" != *" $name "* ]] || continue
+    secret_shape "$(kb_agent_key_secret "$name")" "$value" || continue
+    secret_set "$(kb_agent_key_secret "$name")" "$value"
+    [[ " ${KATABRAIN_AGENT_KEYS:-} " == *" $name "* ]] || KATABRAIN_AGENT_KEYS="${KATABRAIN_AGENT_KEYS:+$KATABRAIN_AGENT_KEYS }$name"
+    imported+=" $name"
+  done < <("$KB_DOCKER" run --rm --network none --user 0 --entrypoint sh \
+    --label com.docker.compose.project= --label com.docker.compose.service= \
+    -v "${KB_INSTANCE}_agent-data:/data:ro" "$KB_GBRAIN_IMAGE" -c 'cat /data/.env 2>/dev/null' 2>/dev/null)
+  unset value
+  kb_write_settings
+  for name in setup-password webhook-token; do store_delete "$KB_KEYCHAIN_SERVICE" "$name" || true; done
+  if [[ -n "$imported" ]]; then
+    ok "kept the agent's keys in $(kb_secret_store_name):$imported (./kb agent keys)"
+  fi
+}
+
+# Removes the agent's container and volume, and what kb recorded about them.
+kb_agent_remove_data() {
+  kb_compose rm --stop --force agent >/dev/null 2>&1 || true
+  if kb_agent_volume_exists; then
+    "$KB_DOCKER" volume rm "${KB_INSTANCE}_agent-data" >/dev/null ||
+      die "could not remove the volume ${KB_INSTANCE}_agent-data; stop what uses it (docker ps -a) and rerun"
+  fi
+  KATABRAIN_TELEGRAM_CHAT_ID="" KATABRAIN_GOOGLE_ACCOUNT=""
+  kb_write_settings
+  ok "the agent's volume is removed"
+}
+
+# kb agent reset [--yes]: the agent afresh, after a backup. The brain, the
+# agent's brain credential and its repository's history stay.
+kb_agent_reset() {
+  local yes=0
+  case "${1:-}" in
+    "") ;;
+    --yes) yes=1 ;;
+    *) die "usage: ./kb agent reset [--yes]" ;;
+  esac
+  kb_brain_prepare
+  kb_require_secret_store
+  kb_agent_enabled || die "this brain has no agent"
+  step "Starting the agent afresh"
+  say "  This removes the agent's volume: its conversations, automations, plugins, Telegram and"
+  say "  phone pairings, and its Google sign-in. Your brain stays, and so does the agent's history"
+  say "  in $KATABRAIN_AGENT_REPO: its first sync builds on it."
+  if (( ! yes )) && ! confirm "Take a backup, then start the agent afresh"; then
+    die "nothing changed"
+  fi
+  kb_self backup || die "the backup failed, so nothing was removed"
+  if kb_agent_legacy_volume; then kb_agent_import_legacy_keys; fi
+  kb_agent_remove_data
+  kb_self up || die "the fresh agent did not start; ./kb compose logs agent"
+  next "./kb agent pair"
 }
 
 # 1. The agent's own credential, like a terminal's: revocable on its own, and
@@ -75,79 +173,12 @@ kb_agent_register() {
   ok "agent client $KATABRAIN_AGENT_CLIENT_ID registered; its secret is in $(kb_secret_store_name)"
 }
 
-# kb_agent_api <method> <path> [session]: AlphaClaw's API on localhost. The
-# JSON body comes on stdin; headers (the session cookie among them) through a
-# pipe, so neither is on a command line. Sets KB_LAST_STATUS and KB_LAST_BODY.
-kb_agent_api() {
-  local method="$1" path="$2" session="${3:-}" body
-  body="$(mktemp)"
-  KB_LAST_STATUS="$("$KB_CURL_BIN" -sS -o "$body" -w '%{http_code}' --max-time 600 -X "$method" \
-    -H @<(printf 'Content-Type: application/json\n'; [[ -z "$session" ]] || printf 'Cookie: setup_token=%s\n' "$session") \
-    --data-binary @- "$(kb_agent_url)$path" 2>/dev/null)" || KB_LAST_STATUS=000
-  KB_LAST_BODY="$(cat "$body")"
-  rm -f "$body"
-}
-
-# Logs in with the setup password and prints the session token.
-kb_agent_login() {
-  local password headers token
-  password="$(secret_get setup-password)" || die "the setup-password secret is missing; run: ./kb setup"
-  headers="$(printf '{"password":"%s"}' "$password" |
-    "$KB_CURL_BIN" -sS -o /dev/null -D - --max-time 30 -H 'Content-Type: application/json' \
-      --data-binary @- "$(kb_agent_url)/api/auth/login" 2>/dev/null)" || return 1
-  token="$(sed -n 's/^[Ss]et-[Cc]ookie: setup_token=\([^;[:space:]]*\).*/\1/p' <<<"$headers" | head -n 1)"
-  [[ -n "$token" ]] || return 1
-  printf '%s' "$token"
-}
-
-# 3. Onboarding, exactly as AlphaClaw's wizard submits it.
-kb_agent_onboard() {
-  local session
-  session="$(kb_agent_login)" || die "could not log in to the agent with the stored setup password"
-  kb_agent_api GET /api/onboard/status "$session" </dev/null
-  if grep -q '"onboarded"[[:space:]]*:[[:space:]]*true' <<<"$KB_LAST_BODY"; then
-    ok "the agent is onboarded"
-    return 0
-  fi
-
-  # AlphaClaw 0.9.37 and its OpenClaw 2026.10.2 disagree on where a fresh
-  # agent's credentials go; preparing the store with OpenClaw's own code first
-  # lets onboarding through (images/agent/prepare-auth-store.mjs).
-  kb_compose exec -T agent katabrain-agent-prepare >/dev/null 2>&1 ||
-    warn "could not prepare the agent's credential store; onboarding may fail with AUTH_PROFILE_MIGRATION_REQUIRED"
-
-  step "Onboarding the agent (about two minutes)"
-  say "  AlphaClaw sets up its workspace in $KATABRAIN_AGENT_REPO, connects @$KATABRAIN_TELEGRAM_BOT"
-  say "  and selects $KATABRAIN_AGENT_MODEL."
-  local anthropic github telegram
-  anthropic="$(secret_get anthropic-api-key)" || die "the anthropic-api-key secret is missing"
-  github="$(secret_get agent-github-pat)" || die "the agent-github-pat secret is missing; run: ./kb setup"
-  telegram="$(secret_get telegram-bot-token)" || die "the telegram-bot-token secret is missing; run: ./kb setup"
-  # Every value is shape-checked when stored (no quotes or backslashes), so
-  # printf builds valid JSON without escaping. Fed by process substitution: a
-  # pipe would run kb_agent_api in a subshell and lose its result.
-  kb_agent_api POST /api/onboard "$session" < <(
-    printf '{"vars":[{"key":"ANTHROPIC_API_KEY","value":"%s"},{"key":"GITHUB_TOKEN","value":"%s"},{"key":"GITHUB_WORKSPACE_REPO","value":"%s"},{"key":"TELEGRAM_BOT_TOKEN","value":"%s"}],"modelKey":"%s"}' \
-      "$anthropic" "$github" "$KATABRAIN_AGENT_REPO" "$telegram" "$KATABRAIN_AGENT_MODEL")
-  unset anthropic github telegram
-  # AlphaClaw logs the `openclaw onboard` command line, which carries the model
-  # key and the gateway token, whether onboarding succeeds or not. Recreating
-  # the container discards that log; the volume, and the onboarding, stay.
-  kb_agent_drop_logs
-  if [[ "$KB_LAST_STATUS" != 200 ]] || ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' <<<"$KB_LAST_BODY"; then
-    die "onboarding failed ($KB_LAST_STATUS): $(sed -n 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' <<<"$KB_LAST_BODY")"
-  fi
-  ok "onboarded: workspace $KATABRAIN_AGENT_REPO, bot @$KATABRAIN_TELEGRAM_BOT, model $KATABRAIN_AGENT_MODEL"
-  # The gateway starts in the background after onboarding.
-  kb_wait_healthy "$(kb_agent_container)" 300 || warn "the agent is slow to report healthy after onboarding"
-}
-
 kb_agent_restart() {
   kb_compose restart agent >/dev/null 2>&1 || die "could not restart the agent"
   kb_wait_healthy "$(kb_agent_container)" 300 || die "the agent did not come back; ./kb compose logs agent"
 }
 
-# Commits what AlphaClaw rewrote while booting, and moves the governing-file
+# Commits what OpenClaw rewrote while booting, and moves the governing-file
 # baseline past kb's own changes (never past unreviewed ones).
 kb_agent_settle() {
   local out
@@ -156,12 +187,7 @@ kb_agent_settle() {
   printf '%s\n' "$out" | sed 's/^\[agent-finish\] /  /'
 }
 
-kb_agent_drop_logs() {
-  kb_compose_secrets up --detach --force-recreate --no-deps agent >/dev/null 2>&1 ||
-    warn "could not recreate the agent; its log may hold the model key: ./kb compose up -d --force-recreate agent"
-}
-
-# 4. Inside the container; a restart applies a changed session bootstrap.
+# 3. Inside the container; a restart applies a changed session bootstrap.
 kb_agent_finish() {
   step "Connecting the agent to the brain"
   local out
@@ -229,8 +255,6 @@ kb_agent_pair() {
   next "in Telegram, ask your bot to remember something, then ask it back."
 }
 
-# The dashboard's login. Printed only on request: it is the one secret you
-# type yourself.
 # ./kb openclaw <args>: the OpenClaw CLI in the agent, against its state on
 # /data and with the gateway's token (katabrain-openclaw).
 kb_cmd_openclaw() {
@@ -240,8 +264,6 @@ kb_cmd_openclaw() {
   kb_exec_in agent -- katabrain-openclaw "$@"
 }
 
-# ./kb agent token: the gateway's token, for its dashboard's secret field
-# (./kb agent token | pbcopy).
 # kb agent review [--yes]: the changes to the agent's governing files (its
 # instructions, the memory contract and skills, openclaw.json) since the last
 # review, which the agent self-check holds until the owner accepts them.
@@ -352,43 +374,233 @@ kb_agent_token() {
   printf '\n'
 }
 
-kb_agent_password() {
-  [[ $# -eq 0 ]] || die "usage: ./kb agent password"
-  kb_load_settings
-  kb_require_secret_store
-  kb_agent_enabled || die "this brain has no agent"
-  secret_get setup-password || die "the setup-password secret is missing"
-  printf '\n'
-}
+# ./kb agent token: the gateway's token, the dashboard's "Gateway secret" when
+# its one-time link has expired (./kb agent token | pbcopy).
 
-# kb open agent: the dashboard, with its password on the clipboard when there
-# is one.
+# kb open agent: the dashboard (OpenClaw's Control UI), through the one-time
+# link `openclaw dashboard` makes: it signs this browser in without the token
+# leaving the agent, and pairs it, since it connects from this machine.
 kb_open_agent() {
   kb_brain_prepare
   kb_require_secret_store
   kb_agent_require_running
-  local url copied=0
-  url="$(kb_agent_url)"
-  if [[ "$(uname -s)" == Darwin ]] && command -v pbcopy >/dev/null; then
-    secret_get setup-password | pbcopy && copied=1
-  elif [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wl-copy >/dev/null; then
-    secret_get setup-password | wl-copy && copied=1
-  elif [[ -n "${DISPLAY:-}" ]] && command -v xclip >/dev/null; then
-    secret_get setup-password | xclip -selection clipboard && copied=1
-  fi
-  step "The agent's dashboard: $url"
-  if (( copied )); then
-    say "  Its password is on your clipboard; paste it into the login form."
+  local base url
+  base="$(kb_agent_url)"
+  url="$(kb_compose exec -T agent katabrain-openclaw dashboard --no-open --json 2>/dev/null |
+    sed -n 's/.*"browserUrl"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [[ "$url" =~ ^http://(127\.0\.0\.1|localhost):$KB_GATEWAY_CONTAINER_PORT(/.*)?$ ]]; then
+    # The gateway names its own address inside the container; this machine
+    # reaches it on the published port.
+    url="$base${BASH_REMATCH[2]}"
+    url="${url//127.0.0.1:$KB_GATEWAY_CONTAINER_PORT/localhost:$KATABRAIN_AGENT_PORT}"
+    url="${url//127.0.0.1%3A$KB_GATEWAY_CONTAINER_PORT/localhost%3A$KATABRAIN_AGENT_PORT}"
+    url="${url//localhost:$KB_GATEWAY_CONTAINER_PORT/localhost:$KATABRAIN_AGENT_PORT}"
+    url="${url//localhost%3A$KB_GATEWAY_CONTAINER_PORT/localhost%3A$KATABRAIN_AGENT_PORT}"
+    step "The agent's dashboard: $base"
+    say "  A one-time sign-in link opens it (valid ten minutes); if it has expired, paste"
+    say "  the token ./kb agent token prints as the Gateway secret."
   else
-    say "  Log in with the password ./kb agent password prints."
+    url="$base"
+    step "The agent's dashboard: $base"
+    say "  Sign in with the token ./kb agent token prints, as the Gateway secret."
   fi
-  if [[ "$(uname -s)" == Darwin ]]; then
-    open "$url"
-  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
-    xdg-open "$url" >/dev/null 2>&1
-  else
+  if ! kb_open_url "$url"; then
     say "  No browser here: from your own machine, run"
     say "    ssh -L $KATABRAIN_AGENT_PORT:localhost:$KATABRAIN_AGENT_PORT <this host>"
+    say "  then open http://localhost:$KATABRAIN_AGENT_PORT and sign in with the token."
   fi
   next "./kb status"
+}
+
+# --- The agent's own keys ----------------------------------------------------------
+#
+# Keys the agent uses beyond its model key: OPENAI_API_KEY (voice notes, its
+# own memory search, Talk), a search or market-data API key a skill or plugin
+# names. Each is kept in the secret store (OPENAI_API_KEY as
+# agent-key-openai-api-key); the agent gets
+# them together as one Compose secret, exported into the gateway's
+# environment, never written to its volume.
+#
+#   ./kb agent keys                 the names set (never the values)
+#   ./kb agent keys set <NAME>      add or replace one (asked for, hidden)
+#   ./kb agent keys remove <NAME>
+
+# Names kb already provides, or that would change how the agent runs.
+readonly KB_AGENT_KEY_RESERVED=" ANTHROPIC_API_KEY OPENCLAW_GATEWAY_TOKEN GOG_KEYRING_PASSWORD GBRAIN_REMOTE_CLIENT_SECRET "
+
+kb_agent_key_valid() {
+  [[ "$1" =~ ^[A-Z][A-Z0-9_]*(_KEY|_TOKEN|_SECRET|_PASSWORD)$ && "$KB_AGENT_KEY_RESERVED" != *" $1 "* ]]
+}
+
+kb_agent_keys() {
+  local sub="${1:-list}" name="${2:-}" value k list
+  kb_load_settings
+  kb_require_secret_store
+  kb_agent_enabled || die "this brain has no agent"
+  case "$sub" in
+    list)
+      [[ $# -le 1 ]] || die "usage: ./kb agent keys [list | set <NAME> | remove <NAME>]"
+      step "The agent's own keys, in $(kb_secret_store_name)"
+      if [[ -z "${KATABRAIN_AGENT_KEYS:-}" ]]; then
+        say "  none yet; for voice notes, memory search and Talk: ./kb agent keys set OPENAI_API_KEY"
+      fi
+      for k in ${KATABRAIN_AGENT_KEYS:-}; do
+        if secret_has "$(kb_agent_key_secret "$k")"; then ok "$k"; else warn "$k is listed but missing from the store: ./kb agent keys set $k"; fi
+      done
+      ;;
+    set)
+      [[ $# -eq 2 ]] && kb_agent_key_valid "$name" ||
+        die "usage: ./kb agent keys set <NAME>, a name ending in _KEY, _TOKEN, _SECRET or _PASSWORD (not $(echo $KB_AGENT_KEY_RESERVED | sed 's/ /, /g'))"
+      while :; do
+        value="$(ask_secret "$name")" || die "nothing changed"
+        secret_shape "$(kb_agent_key_secret "$name")" "$value" && break
+        warn "expected one line of 8 to 4096 printable characters, without spaces"
+      done
+      secret_set "$(kb_agent_key_secret "$name")" "$value"
+      unset value
+      [[ " ${KATABRAIN_AGENT_KEYS:-} " == *" $name "* ]] || KATABRAIN_AGENT_KEYS="${KATABRAIN_AGENT_KEYS:+$KATABRAIN_AGENT_KEYS }$name"
+      kb_write_settings
+      ok "$name stored in $(kb_secret_store_name)"
+      kb_agent_keys_apply
+      ;;
+    remove)
+      [[ $# -eq 2 && "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "usage: ./kb agent keys remove <NAME>"
+      [[ " ${KATABRAIN_AGENT_KEYS:-} " == *" $name "* ]] || die "the agent has no key $name"
+      list=""
+      for k in $KATABRAIN_AGENT_KEYS; do [[ "$k" == "$name" ]] || list="${list:+$list }$k"; done
+      KATABRAIN_AGENT_KEYS="$list"
+      kb_write_settings
+      store_delete "$KB_KEYCHAIN_SERVICE" "$(kb_agent_key_secret "$name")" || true
+      ok "$name removed"
+      kb_agent_keys_apply
+      ;;
+    *) die "usage: ./kb agent keys [list | set <NAME> | remove <NAME>]" ;;
+  esac
+}
+
+# A running agent is recreated with the new set; the finish step then follows
+# an OpenAI key (voice notes, memory search).
+kb_agent_keys_apply() {
+  kb_brain_prepare
+  [[ "$("$KB_DOCKER" inspect -f '{{.State.Running}}' "$(kb_agent_container)" 2>/dev/null)" == true ]] || {
+    next "./kb up  gives the agent its keys"
+    return 0
+  }
+  say "  restarting the agent with its keys"
+  kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
+    die "the agent did not come back; ./kb compose logs agent"
+  kb_agent_finish
+}
+
+# --- Google Workspace ---------------------------------------------------------------
+#
+# OpenClaw's gog skill drives Gmail, Calendar and Drive through gog, in the
+# image. Its sign-in is stored on the agent's volume (/data/.config/gogcli),
+# encrypted with the gog-keyring-password secret.
+#
+#   ./kb agent google                         status
+#   ./kb agent google client <client.json>    your Google Cloud OAuth client
+#                                              (a Desktop app client's JSON)
+#   ./kb agent google add <you@example.com> [--services gmail,calendar,drive]
+#                                              sign an account in; the redirect
+#                                              is pasted here, never in a chat
+#   ./kb agent google remove <you@example.com>
+
+readonly KB_GOOGLE_SERVICES_DEFAULT="gmail,calendar,drive"
+# Reading mail and calendars without an approval; anything else asks.
+readonly KB_GOG_READONLY_ARGS='^(?:(?:-j|-p|--json|--plain|--results-only|--no-input|--color=\S+|--account=\S+|--client=\S+|--select=\S+|-a \S+|--account \S+) )*(?:(?:gmail|mail|email) (?:search|find|query|ls|list|get|info|show|url)|calendar (?:calendars|events|list|ls|event|get|info|show|freebusy|colors|conflicts|search|find|query|time))(?: |$)'
+
+kb_agent_gog() { kb_compose exec -T agent katabrain-gog "$@"; }
+
+# kb_agent_allow_args <program> <argPattern>: an exec allowlist entry for that
+# program with those arguments only (a regex on the argument string), once.
+# OpenClaw's CLI adds path-only entries; this one goes through the approvals
+# file, which the gateway takes back whole.
+kb_agent_allow_args() {
+  local current updated
+  current="$(kb_agent_oc_json approvals get --json)"
+  [[ -n "$current" ]] || return 1
+  updated="$(printf '%s' "$current" | kb_jq -c --arg p "$1" --arg a "$2" '
+    (.file // .) as $f
+    | if any(($f.agents.main.allowlist // [])[]; .pattern == $p and .argPattern == $a) then empty
+      else $f | .agents.main.allowlist = ((.agents.main.allowlist // []) + [{pattern: $p, argPattern: $a}]) end')" ||
+    return 1
+  [[ -n "$updated" ]] || return 0
+  printf '%s' "$updated" | kb_compose exec -T agent katabrain-openclaw approvals set --stdin >/dev/null 2>&1
+}
+
+kb_agent_google() {
+  local sub="${1:-status}" arg="${2:-}" services="$KB_GOOGLE_SERVICES_DEFAULT"
+  kb_brain_prepare
+  kb_require_secret_store
+  kb_agent_require_running
+  case "$sub" in
+    status)
+      [[ $# -le 1 ]] || die "usage: ./kb agent google [status | client <file> | add <email> | remove <email>]"
+      step "The agent's Google sign-in"
+      kb_agent_gog auth list --check 2>&1 | sed 's/^/  /' || true
+      [[ -z "${KATABRAIN_GOOGLE_ACCOUNT:-}" ]] || say "  default account: $KATABRAIN_GOOGLE_ACCOUNT"
+      ;;
+    client)
+      [[ $# -eq 2 && -f "$arg" ]] || die "usage: ./kb agent google client <client_secret.json> (Google Cloud → APIs & Services → Credentials → OAuth client, Desktop app)"
+      grep -q '"client_id"' "$arg" || die "$arg is not an OAuth client file (no client_id)"
+      kb_compose exec -T agent katabrain-gog --client < "$arg" >/dev/null ||
+        die "gog did not take the OAuth client"
+      ok "gog uses your OAuth client"
+      next "./kb agent google add <you@example.com>"
+      ;;
+    add)
+      [[ "$arg" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[a-z]{2,}$ ]] || die "usage: ./kb agent google add <email> [--services gmail,calendar,drive]"
+      if [[ "${3:-}" == --services ]]; then
+        [[ "${4:-}" =~ ^[a-z]+(,[a-z]+)*$ ]] || die "--services takes a comma-separated list, e.g. gmail,calendar"
+        services="$4"
+      fi
+      kb_agent_google_add "$arg" "$services"
+      ;;
+    remove)
+      [[ $# -eq 2 ]] || die "usage: ./kb agent google remove <email>"
+      kb_agent_gog auth remove "$arg" --force >/dev/null || die "gog could not remove $arg"
+      if [[ "${KATABRAIN_GOOGLE_ACCOUNT:-}" == "$arg" ]]; then
+        KATABRAIN_GOOGLE_ACCOUNT=""
+        kb_write_settings
+        kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 || true
+      fi
+      ok "$arg is signed out of the agent"
+      ;;
+    *) die "usage: ./kb agent google [status | client <file> | add <email> | remove <email>]" ;;
+  esac
+}
+
+kb_agent_google_add() {
+  local email="$1" services="$2" out auth_url redirect
+  step "Signing $email in for the agent ($services)"
+  out="$(kb_agent_gog auth add "$email" --services "$services" --remote --step 1 2>&1)" ||
+    die "gog could not start the sign-in: $(tail -3 <<<"$out")"
+  auth_url="$(grep -oE 'https://accounts\.google\.com/[^[:space:]"]+' <<<"$out" | head -n 1)"
+  [[ -n "$auth_url" ]] || die "gog printed no sign-in link: $(tail -3 <<<"$out")"
+  say "  1. Open this link in a browser signed in to $email, and allow access:"
+  say ""
+  say "     $auth_url"
+  say ""
+  say "  2. Google then sends the browser to a localhost address that does not load. That is"
+  say "     expected: copy the whole address from the browser's address bar."
+  redirect="$(ask_secret "  The address the browser ended on (http://localhost...)")" || die "sign-in cancelled"
+  [[ "$redirect" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?/ ]] || die "that is not the localhost address Google redirected to"
+  out="$(printf '%s' "$redirect" | kb_compose exec -T agent katabrain-gog --finish "$email" "$services" 2>&1)" ||
+    die "gog could not finish the sign-in: $(tail -3 <<<"$out")"
+  unset redirect
+  ok "$email signed in"
+  if [[ -z "${KATABRAIN_GOOGLE_ACCOUNT:-}" ]]; then
+    KATABRAIN_GOOGLE_ACCOUNT="$email"
+    kb_write_settings
+  fi
+  # Reading mail and calendars needs no approval; sending, deleting or changing
+  # anything still asks in Telegram.
+  kb_agent_allow_args /usr/local/bin/gog "$KB_GOG_READONLY_ARGS" ||
+    warn "could not allow read-only gog commands; each will ask for an approval"
+  say "  restarting the agent so it uses $KATABRAIN_GOOGLE_ACCOUNT by default"
+  kb_compose_secrets up --detach --wait --wait-timeout 600 --no-deps agent >/dev/null 2>&1 ||
+    die "the agent did not come back; ./kb compose logs agent"
+  kb_agent_settle
+  next "in Telegram, ask your agent what is in your inbox today."
 }

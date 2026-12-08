@@ -98,7 +98,7 @@ kb_cmd_setup() {
 # knowledge repository: the agent writes knowledge only through the brain.
 kb_setup_agent() {
   step "Telegram agent"
-  say "The agent is AlphaClaw (OpenClaw), reached through your own Telegram bot."
+  say "The agent is OpenClaw, reached through your own Telegram bot."
   say "  Bot: in Telegram, message @BotFather, send /newbot, and copy the token it gives you."
   say "  Workspace: an EMPTY private GitHub repository (no README) where the agent keeps"
   say "  its instructions and skills, and a fine-grained token for that repository only,"
@@ -134,7 +134,7 @@ kb_setup_agent() {
   [[ "$KATABRAIN_AGENT_MODEL" =~ ^anthropic/[a-z0-9.-]+$ ]] ||
     die "kb sets the agent up with your Anthropic key, so the model must be anthropic/<model>"
 
-  for name in setup-password gateway-token webhook-token; do
+  for name in gateway-token gog-keyring-password; do
     if secret_has "$name"; then
       ok "$name already generated (kept)"
     else

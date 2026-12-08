@@ -5,7 +5,7 @@
 Please use GitHub's private vulnerability reporting on this repository
 (**Security → Report a vulnerability**). Do not open a public issue.
 
-Vulnerabilities in Gbrain, AlphaClaw or OpenClaw themselves belong to those
+Vulnerabilities in Gbrain or OpenClaw themselves belong to those
 projects; we will help route a report if you are unsure.
 
 ## What KataBrain is designed to hold
@@ -20,7 +20,7 @@ projects; we will help route a report if you are unsure.
   start as root only to own their data folder, then drop to their own user,
   keeping just the five capabilities that takes. The agent's entrypoint keeps
   root only to hand the agent its volume and install its hourly jobs, then
-  runs AlphaClaw as the `agent` user without capabilities (ADR 0001): it
+  runs OpenClaw's gateway as the `agent` user without capabilities (ADR 0001): it
   cannot change the image, its tools or its cron entries, and the self-check
   asserts it. None of them can gain privileges through a setuid binary.
   Programs you write for the agent come from a folder mounted read-only
@@ -53,11 +53,16 @@ projects; we will help route a report if you are unsure.
   Access from the internet's side; `kb doctor` and the half-hourly alerts
   repeat that check. The tunnel dials out, so no port opens; its token is a
   Compose secret, and its container runs read-only without capabilities.
-- **The phone route is opt-in, and reaches your tailnet only.** `kb agent
-  phone on` publishes the agent's gateway on `127.0.0.1` and serves it with
-  Tailscale Serve, never Funnel. The gateway's token and device pairing still
-  apply, and a paired phone has full control of the agent. Off, the gateway
-  listens inside its container only.
+- **The agent's keys never touch its volume.** Its model key, bot and
+  workspace tokens, gog's keyring password and the keys you add
+  (`./kb agent keys`) are Compose secrets; OpenClaw keeps references to
+  them, not values, so neither its volume nor its backups-in-Git hold one.
+  Its Google sign-in is on its volume, encrypted with that password.
+- **The phone route is opt-in, and reaches your tailnet only.** The agent's
+  gateway (its dashboard) is published on `127.0.0.1` and asks for its token;
+  `kb agent phone on` serves it with Tailscale Serve, never Funnel, and trusts
+  Serve's forwarded requests. Device pairing still applies, and a paired phone
+  has full control of the agent.
 - **Backups are encrypted.** A `kb backup` file holds the secrets and the
   data, under AES-256 with a key derived from the recovery passphrase in your
   keychain. Keep that passphrase in a password manager: without it a backup

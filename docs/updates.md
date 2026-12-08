@@ -1,10 +1,10 @@
 # Updates and health
 
 KataBrain moves in releases of this repository. A release pins every
-upstream version together in `versions.env` (Gbrain, AlphaClaw, OpenClaw,
+upstream version together in `versions.env` (Gbrain, OpenClaw, gog,
 Postgres), so the brain, the agent and your terminals always run versions that
 were tested together. Nothing updates itself behind your back: Gbrain and
-AlphaClaw only change when the checkout does.
+OpenClaw only change when the checkout does.
 
 ## Update
 
@@ -31,8 +31,8 @@ A few rules keep it safe:
 - **Forward only.** A checkout newer than the newest release (a development
   checkout of `main`) stays where it is. `./kb update --to vX.Y.Z` picks a
   release by name, including one behind you that pins the same versions.
-- **No older pins.** No update, even with `--to`, moves Gbrain, AlphaClaw or
-  OpenClaw back to an older version: their migrations are one-way. Going
+- **No older pins.** No update, even with `--to`, moves Gbrain or OpenClaw
+  back to an older version: their migrations are one-way. Going
   back means `./kb restore` of a backup taken on that release.
 - **No local changes.** An update refuses to run over edits to tracked files
   in the checkout; commit or stash them first.
@@ -68,7 +68,9 @@ the brain's and agent's self-checks, backups, and your terminals. It also
 checks for **drift**, where what runs no longer matches `versions.env`:
 
 - an image other than the one this release builds;
-- a Gbrain, AlphaClaw or OpenClaw version other than the pinned one;
+- a Gbrain or OpenClaw version other than the pinned one;
+- a gateway that is alive but not ready: a channel, such as Telegram with a
+  refused bot token, that cannot connect;
 - an official OpenClaw plugin (`@openclaw/*`) at a version other than the
   gateway's. A plugin installed from the agent's UI goes to the newest
   version, which can need a newer gateway than the one pinned; doctor gives

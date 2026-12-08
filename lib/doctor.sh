@@ -222,8 +222,8 @@ kb_doctor_run() {
 }
 
 # What runs must be what versions.env pins: the images, the Gbrain release
-# inside them, AlphaClaw and OpenClaw, and every official OpenClaw plugin at
-# the gateway's own version (a newer plugin needs a newer OpenClaw).
+# inside them, OpenClaw, and every official OpenClaw plugin at the gateway's
+# own version (a newer plugin needs a newer OpenClaw).
 kb_doctor_drift() {
   local image version
   image="$("$KB_DOCKER" inspect -f '{{.Config.Image}}' "$(kb_brain_container)" 2>/dev/null || true)"
@@ -240,13 +240,22 @@ kb_doctor_drift() {
     doc_fail "the agent runs $image, not $KB_AGENT_IMAGE" up
     return
   fi
-  local report alphaclaw openclaw plugin version drifted=0
+  local report openclaw plugin version drifted=0 ready
   report="$(kb_compose exec -T agent katabrain-agent-versions 2>/dev/null || true)"
-  alphaclaw="$(sed -n 's/^alphaclaw //p' <<<"$report")" openclaw="$(sed -n 's/^openclaw //p' <<<"$report")"
-  if [[ "$alphaclaw $openclaw" == "$ALPHACLAW_VERSION $OPENCLAW_VERSION" ]]; then
-    doc_ok "agent: AlphaClaw $ALPHACLAW_VERSION, OpenClaw $OPENCLAW_VERSION"
+  openclaw="$(sed -n 's/^openclaw //p' <<<"$report")"
+  if [[ "$openclaw" == "$OPENCLAW_VERSION" ]]; then
+    doc_ok "agent: OpenClaw $OPENCLAW_VERSION"
   else
-    doc_fail "the agent reports AlphaClaw ${alphaclaw:-?} and OpenClaw ${openclaw:-?}, not $ALPHACLAW_VERSION and $OPENCLAW_VERSION" up
+    doc_fail "the agent reports OpenClaw ${openclaw:-?}, not $OPENCLAW_VERSION" up
+  fi
+  # Ready means every channel connected too: a bot token Telegram refuses
+  # leaves the gateway alive but unreachable from the chat.
+  ready="$(kb_compose exec -T agent curl -sS --max-time 10 http://127.0.0.1:18789/readyz 2>/dev/null || true)"
+  if grep -q '"ready"[[:space:]]*:[[:space:]]*true' <<<"$ready"; then
+    doc_ok "agent: the gateway and its channels are ready"
+  elif [[ -n "$ready" ]]; then
+    doc_warn "the gateway is not ready; failing: $(sed -n 's/.*"failing"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' <<<"$ready" | tr -d '"')" \
+      "./kb compose logs agent | grep -i telegram   (a refused bot token: ./kb secrets rotate telegram-bot-token)"
   fi
   if ! grep -q '^plugin ' <<<"$report"; then
     doc_warn "could not list the agent's OpenClaw plugins"

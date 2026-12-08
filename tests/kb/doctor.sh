@@ -56,7 +56,8 @@ out="$(kb doctor 2>&1)" || die "doctor failed on a healthy instance: $out"
 line 'gbrain running \(healthy\)' | grep -q '^  OK' || die "the brain is not OK"
 line 'agent running' | grep -q '^  OK' || die "the agent is not OK"
 line "brain: Gbrain $GBRAIN_VERSION" >/dev/null
-line "agent: AlphaClaw $ALPHACLAW_VERSION, OpenClaw $OPENCLAW_VERSION" >/dev/null
+line "agent: OpenClaw $OPENCLAW_VERSION" >/dev/null
+line "agent: the gateway and its channels are ready" >/dev/null
 line "every official OpenClaw plugin at $OPENCLAW_VERSION" >/dev/null
 line 'managed persistence active' >/dev/null
 line 'claude-code up to date' >/dev/null
@@ -76,8 +77,9 @@ rm -f "$STUB_DIR/status.kbdoctor-gbrain-1" "$STUB_DIR/health.kbdoctor-gbrain-1"
 ok "a stopped service fails, with kb up as the fix"
 
 printf 'katabrain-local/gbrain:0.59.0.0\n' > "$STUB_DIR/image.kbdoctor-gbrain-1"
-printf 'alphaclaw %s\nopenclaw %s\nplugin @openclaw/telegram %s\nplugin @openclaw/groq-provider 2026.11.1\n' \
-  "$ALPHACLAW_VERSION" "$OPENCLAW_VERSION" "$OPENCLAW_VERSION" > "$STUB_DIR/agent-versions"
+printf 'openclaw %s\nplugin @openclaw/telegram %s\nplugin @openclaw/groq-provider 2026.11.1\n' \
+  "$OPENCLAW_VERSION" "$OPENCLAW_VERSION" > "$STUB_DIR/agent-versions"
+printf '{"ready":false,"coreReady":true,"failing":["telegram"]}' > "$STUB_DIR/readyz"
 printf '[gbrain-selfcheck] DEGRADED: 2 commit(s) not pushed\n[gbrain-selfcheck] DEGRADED: 1 condition(s) above need attention\n' \
   > "$STUB_DIR/brain-selfcheck"
 out="$(kb doctor 2>&1)" && die "doctor passed with a drifted image"
@@ -87,8 +89,9 @@ line "plugin @openclaw/groq-provider is 2026.11.1, not the gateway's $OPENCLAW_V
 grep -q "kb openclaw plugins install @openclaw/groq-provider@$OPENCLAW_VERSION --pin --force --no-enable" <<<"$out" ||
   die "plugin drift did not say how to pin it back: $out"
 line 'self-check: 2 commit\(s\) not pushed' | grep -q '^  WARN' || die "the self-check finding was not relayed"
+line 'the gateway is not ready; failing: telegram' | grep -q '^  WARN' || die "a channel that cannot connect is not a warning"
 if grep -q 'condition(s) above need attention' <<<"$out"; then die "the self-check's summary line was relayed as a finding"; fi
-rm -f "$STUB_DIR/image.kbdoctor-gbrain-1" "$STUB_DIR/agent-versions" "$STUB_DIR/brain-selfcheck"
+rm -f "$STUB_DIR/image.kbdoctor-gbrain-1" "$STUB_DIR/agent-versions" "$STUB_DIR/brain-selfcheck" "$STUB_DIR/readyz"
 ok "a drifted image fails, a drifted plugin and a degraded self-check warn, each with its fix"
 
 

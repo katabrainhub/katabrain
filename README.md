@@ -1,10 +1,9 @@
 # KataBrain
 
 A personal knowledge brain you run on your own machine: [Gbrain](https://github.com/garrytan/gbrain)
-on local Postgres, an [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphaclaw)
-/ OpenClaw agent you talk to over Telegram, and clients (Claude Code, Codex,
-Copilot CLI, Claude Desktop and Cowork) that capture to and recall from the
-same brain.
+on local Postgres, an [OpenClaw](https://docs.openclaw.ai) agent you talk to
+over Telegram, and clients (Claude Code, Codex, Copilot CLI, Claude Desktop
+and Cowork) that capture to and recall from the same brain.
 
 > **Status: before 1.0.** The brain, the Telegram agent and the Claude Code,
 > Codex and Copilot CLI clients work on macOS and Linux.
@@ -17,7 +16,7 @@ with a README), a fine-grained GitHub token for it with
 [docs/getting-started.md](docs/getting-started.md) walks through each.
 
 ```sh
-git -c advice.detachedHead=false clone --branch v0.2.11 https://github.com/katabrainhub/katabrain.git && cd katabrain
+git -c advice.detachedHead=false clone --branch v0.3.0 https://github.com/katabrainhub/katabrain.git && cd katabrain
 ./kb setup --brain-only        # checks each key with its provider, stores them in your keychain
 ./kb up                        # builds and starts the brain (a few minutes the first time)
 ./kb client add claude-code    # or codex, copilot, claude-desktop: each gets its own credential
@@ -25,8 +24,8 @@ git -c advice.detachedHead=false clone --branch v0.2.11 https://github.com/katab
 
 Then ask your terminal to remember something. For the Telegram agent, run
 `./kb setup` without `--brain-only`, then `./kb up` and `./kb agent pair`:
-[docs/telegram-agent.md](docs/telegram-agent.md). Already running OpenClaw or
-AlphaClaw? Add the brain to it with one `COPY --from` line:
+[docs/telegram-agent.md](docs/telegram-agent.md). Already running OpenClaw
+(or AlphaClaw)? Add the brain to it with one `COPY --from` line:
 [integrations/openclaw](integrations/openclaw/README.md). `./kb status` shows what is
 running, `./kb open brain` opens the brain's dashboard, and `./kb help` lists
 the rest. Every command ends by printing the next step.
@@ -39,7 +38,7 @@ with the dashboard behind Cloudflare Access.
 ## How it fits together
 
 ```
- Telegram ──► agent (AlphaClaw / OpenClaw) ──┐
+ Telegram ──► agent (OpenClaw) ──────────────┐
                                              │  OAuth client, read/write
  Claude Code / Codex / Copilot ──────────────┼──► gbrain (HTTP MCP) ──► Postgres + pgvector
                                              │         │
@@ -49,8 +48,9 @@ with the dashboard behind Cloudflare Access.
 - **The brain** (`images/gbrain`) serves Gbrain over HTTP, runs autopilot (the
   overnight "dream cycle" that links, extracts and embeds), and commits every
   page to a Git repository you own. Postgres is reachable only by the brain.
-- **The agent** (`images/agent`) is AlphaClaw with a pinned Gbrain thin client.
-  It holds an OAuth client credential, never a database credential.
+- **The agent** (`images/agent`) is OpenClaw's gateway with a pinned Gbrain
+  thin client. It holds an OAuth client credential, never a database
+  credential.
 - **Terminal clients** (`clients/katabrain-memory`) are the same thin client
   behind a skill, one OAuth client per terminal. The thin client runs from the
   brain's own image, so it is always the brain's release and nothing else is
@@ -74,5 +74,5 @@ with the dashboard behind Cloudflare Access.
 
 ## License
 
-[MIT](LICENSE). KataBrain builds Gbrain, AlphaClaw and OpenClaw from their
-upstream sources at pinned versions; it does not include their code.
+[MIT](LICENSE). KataBrain builds Gbrain and OpenClaw from their upstream
+sources at pinned versions; it does not include their code.

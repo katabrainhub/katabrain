@@ -1,9 +1,8 @@
 # The Telegram agent
 
 Your brain plus an assistant you talk to in Telegram: tell it what to
-remember, ask it what you know. It is [AlphaClaw](https://www.npmjs.com/package/@chrysb/alphaclaw)
-running [OpenClaw](https://docs.openclaw.ai), set up by `kb` so that it
-captures to and answers from your KataBrain.
+remember, ask it what you know. It is [OpenClaw](https://docs.openclaw.ai),
+set up by `kb` so that it captures to and answers from your KataBrain.
 
 Do [getting started](getting-started.md) first, or do both at once: run
 `./kb setup` without `--brain-only` and it asks for the agent too.
@@ -15,9 +14,9 @@ Do [getting started](getting-started.md) first, or do both at once: run
    token it answers with. Keep it private: whoever has it can act as the bot.
 2. **An empty private GitHub repository for the agent's workspace**, for
    example `you/my-agent`. The agent keeps its instructions, skills and
-   settings there, and AlphaClaw commits to it every hour. Create it **without**
-   a README: AlphaClaw fills it itself, and refuses a repository that already
-   has commits.
+   settings there, and kb's sync commits to it every hour. Create it
+   **without** a README: `kb setup` takes only an empty repository, so it
+   cannot be the wrong one by mistake.
 3. **A fine-grained GitHub token for that repository only**, with
    **Contents: Read and write**. It must not be the knowledge repository's
    token: the agent writes your knowledge only through the brain, never to
@@ -29,7 +28,7 @@ Do [getting started](getting-started.md) first, or do both at once: run
 
 ```sh
 ./kb setup      # answers you gave before are kept; the agent's questions come last
-./kb up         # starts the agent, onboards it, connects it to the brain
+./kb up         # starts the agent, sets OpenClaw up, connects it to the brain
 ./kb agent pair # lets your Telegram account talk to it
 ```
 
@@ -41,14 +40,16 @@ keep it.
 
 1. registers the agent with the brain as its own client (like a terminal, and
    revocable on its own);
-2. starts AlphaClaw and onboards it, the same way its web wizard would: the
-   model, your bot, and the workspace repository;
+2. starts the agent, which sets OpenClaw up on its first start with OpenClaw's
+   own non-interactive onboarding: the model, your bot, the gateway's token.
+   Every key reaches it as a Compose secret and none is written to its
+   volume;
 3. connects it to the brain: the Gbrain thin client, the memory contract that
    tells it the brain is your memory, the capture and query skills, the rule
    that it proposes changes to its own instructions and allowlist but never
    makes them, and a cautious exec policy that lets it run the thin client and
    nothing else without asking;
-4. runs the agent's self-check.
+4. pushes its workspace to the repository, and runs the agent's self-check.
 
 `kb agent pair` asks you to send your bot any message. The bot does not
 answer strangers: it replies with a pairing code and waits. `kb` shows who
@@ -67,13 +68,17 @@ and later:
 | | |
 |---|---|
 | `./kb status` | the agent's state, pairing and self-check, next to the brain's |
-| `./kb open agent` | AlphaClaw's dashboard; its password is put on your clipboard |
-| `./kb agent password` | prints that password, where there is no clipboard |
+| `./kb open agent` | the dashboard, OpenClaw's Control UI, signed in with a one-time link |
+| `./kb agent token` | the gateway's token, the dashboard's secret once that link has expired |
+| `./kb agent keys` | the agent's own API keys ([below](#its-own-keys)) |
+| `./kb agent google` | Gmail, Calendar and Drive ([below](#gmail-calendar-and-drive)) |
 | `./kb agent finish` | reapplies the KataBrain wiring (safe to rerun) |
+| `./kb agent reset` | the agent afresh, after a backup; the brain stays |
 | `./kb compose logs -f agent` | the agent's log |
 
-The dashboard listens on `http://localhost:3000` (or the next free port), on
-this machine only.
+The dashboard is the gateway itself, on `http://localhost:3000` (or the next
+free port), this machine only. A browser that opens it from this machine is
+paired once it signs in with the token; `kb open agent` does both.
 
 ## Morning summary and alerts
 
@@ -109,7 +114,8 @@ while you are logged out.
   they only read a command's output: `grep`, `sort`, `head`, `tail`, `cut`,
   `tr`, `uniq`, `wc` (OpenClaw's safe bins). Its rules tell it to read and
   edit files with its own tools, which need no approval, to leave `git` to the
-  hourly sync, and never to print a secret.
+  hourly sync, and never to print a secret. The policy is applied again at
+  every start: a loosened one does not survive a restart.
 - Changes to its instructions (`AGENTS.md`, `SOUL.md`, `USER.md`,
   `IDENTITY.md`, the memory contract and skills, `openclaw.json`) are flagged
   by its hourly self-check until you review them with `./kb agent review`. It
@@ -121,8 +127,9 @@ while you are logged out.
   register clients, change scopes or see the job queue. Its rules tell it never
   to ask you to widen that; administer the brain from this machine with
   `./kb gbrain` instead.
-- Its workspace repository holds no secrets: AlphaClaw keeps provider keys and
-  the bot token in the agent's own volume.
+- Neither its workspace repository nor its volume holds a key: the model key,
+  the bot and workspace tokens, gog's password and its own keys are Compose
+  secrets, files Docker gives the container from your keychain.
 - Generated files stay on this machine: images, PDFs, web pages, CSV files and
   chart specs in the workspace (outside its skills and hooks), and anything in
   `workspace/media/`, are left out of the hourly sync, since charts and reports
@@ -160,15 +167,58 @@ A `.backupignore` file in the folder leaves out what can be downloaded again
 (one name or glob per line, such as a large renderer binary): backups say what
 they left out, and after a restore you reinstall those.
 
-A program reads what it needs at run time: the agent's provider keys are in
-`/data/.env` inside the container, and stay out of the conversation as long
-as the program does not print them.
+A program reads what it needs at run time: the agent's own keys are in its
+environment, and stay out of the conversation as long as the program does not
+print them.
+
+## Its own keys
+
+Beyond its model key, the agent can use keys of its own: an OpenAI key for
+voice notes, memory search and Talk, a search API's, a market-data API's. Each
+is kept in your keychain and reaches the agent as one Compose secret,
+exported into its environment under its own name:
+
+```sh
+./kb agent keys                        # the names set, never the values
+./kb agent keys set OPENAI_API_KEY     # asked for, hidden; the agent restarts with it
+./kb agent keys remove TAVILY_API_KEY
+```
+
+A name ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`; the ones kb
+provides itself (`ANTHROPIC_API_KEY`, the gateway token, gog's password, the
+brain credential) are refused. Backups carry them.
+
+## Gmail, Calendar and Drive
+
+OpenClaw's `gog` skill drives Google Workspace through gog, which the image
+carries. Signing it in takes a Google Cloud OAuth client of your own (Google
+Cloud console → APIs & Services → Credentials → Create credentials → OAuth
+client ID, type **Desktop app**; download its JSON), then one account:
+
+```sh
+./kb agent google client ~/Downloads/client_secret_….json
+./kb agent google add you@example.com             # Gmail, Calendar and Drive
+./kb agent google                               # what is signed in, and whether it works
+./kb agent google remove you@example.com
+```
+
+`add` prints a link: open it in a browser signed in to that account and allow
+access. Google then sends the browser to a `localhost` address that does not
+load; copy that whole address back into kb, which hands it to gog inside the
+agent. It never goes through a chat. The sign-in is stored in the agent's
+volume, encrypted with a password kb generated (`gog-keyring-password`, in
+your keychain). The first account becomes the agent's default.
+
+Reading mail and calendars then needs no approval; sending, deleting or
+changing anything still asks in Telegram. While the OAuth client is in
+Google's **Testing** status, a sign-in lasts seven days; publish it (its
+**Audience** page) to keep it.
 
 ## From your phone: OpenClaw's app and Talk
 
 OpenClaw's own app (Android: **OpenClaw** on Google Play, `ai.openclaw.app`)
 talks to the agent directly, including **Talk**, a spoken conversation. It
-connects to the agent's gateway, which kb keeps inside its container.
+connects to the agent's gateway, which answers this machine only.
 `kb agent phone` serves it over Tailscale; it is off by default.
 
 ```sh
@@ -177,15 +227,14 @@ connects to the agent's gateway, which kb keeps inside its container.
 ./kb agent phone off
 ```
 
-- **What it opens:** the gateway is bound inside its container and published
-  on this machine's `127.0.0.1`, and Tailscale Serve gives it
-  `https://<this machine>.<tailnet>.ts.net`, which only devices signed in to
-  your tailnet reach. Never Funnel: nothing opens to the internet or your
-  router. The gateway's token and device pairing still apply. The gateway
-  trusts forwarded headers only from the agent network's own gateway address,
-  where Serve's requests arrive (OpenClaw's same-host Serve setup trusts
-  `127.0.0.1` the same way); `kb up` keeps that address current, beside the
-  `127.0.0.1` AlphaClaw adds for its own dashboard.
+- **What it opens:** the gateway, on this machine's `127.0.0.1` (the
+  dashboard's port), gets `https://<this machine>.<tailnet>.ts.net` from
+  Tailscale Serve, which only devices signed in to your tailnet reach. Never
+  Funnel: nothing opens to the internet or your router. The gateway's token
+  and device pairing still apply. The gateway trusts forwarded headers only
+  from the agent network's own gateway address, where Serve's requests arrive
+  (OpenClaw's same-host Serve setup trusts `127.0.0.1` the same way); `kb up`
+  keeps that address current.
 - **HTTPS certificates** (Tailscale admin console → DNS) put this machine's
   tailnet name in public certificate logs; nothing becomes reachable because
   of it.
@@ -201,9 +250,10 @@ Talk has two modes, switched from here:
 ./kb agent talk local [--lang pt-BR|en-US|auto]      # the phone's speech recognition, the agent, then speech
 ```
 
-- **realtime** uses `gpt-live-1`: the OpenAI key among the agent's provider
-  keys must allow the Realtime API and that model, and realtime audio is
-  billed per minute, well above text. It follows either language you speak.
+- **realtime** uses `gpt-live-1`: the agent's OpenAI key
+  (`./kb agent keys set OPENAI_API_KEY`) must allow the Realtime API and that
+  model, and realtime audio is billed per minute, well above text. It follows
+  either language you speak.
 - **local** recognizes speech on the phone (offline when the phone has that
   language downloaded) and sends the text to the agent; the gateway's speech
   provider reads the reply (OpenAI's, with that same key), or the phone's own
@@ -212,14 +262,6 @@ Talk has two modes, switched from here:
 - **Talk, both modes, runs in the phone's own conversation with the agent**,
   not the one the app's Chat shows, so `/new` in Chat does not reset it.
   `./kb agent talk reset` starts every phone's conversation afresh.
-- **With OpenClaw 2026.10.2, realtime breaks that conversation** after its
-  first hand-off to the agent: OpenClaw keeps a system update from each
-  hand-off whose prompt it later drops, and Anthropic refuses the next request
-  ("Message ordering conflict", or "The AI service couldn't accept this
-  request"), local mode included, until `./kb agent talk reset`. OpenClaw fixed
-  it in 2026.10.35 and 2026.11.12
-  ([#171227](https://github.com/openclaw/openclaw/issues/171227)); AlphaClaw's
-  next release brings it. Until then use local mode, which works on its own.
 - Both are kb's own changes to `openclaw.json`, so they wait for no review. A
   voice or instructions you choose in the dashboard stay as you set them.
 
@@ -233,7 +275,7 @@ gateway work too (`./kb openclaw status`, `./kb openclaw plugins list`).
 The gateway's own dashboard asks for that token: `./kb agent token | pbcopy`
 copies it without showing it. `./kb gbrain <command>` does the same for the
 brain. Commands that call a model provider, such as
-`./kb openclaw memory index`, get the provider keys AlphaClaw holds.
+`./kb openclaw memory index`, get the agent's keys too.
 
 Shorter, from any folder, with two lines in `~/.zshrc` (or `~/.bashrc`):
 
@@ -255,22 +297,18 @@ text at a tenth of the price within 5 minutes; after a longer pause, the
 whole of it is written again at 1.25 times the price. On Sonnet the standing
 instructions alone cost about $0.06 to write after a pause, and a fraction of
 a cent to reread in a running exchange; the conversation adds to both as it
-grows. Two OpenClaw defaults make it grow without you: kb sets both, unless
-you set them yourself.
+grows. Two things make it grow without you:
 
-- **The heartbeat is off.** OpenClaw's default runs a turn every 30 minutes in
-  the main conversation, and each one resends all of it after the cache has
-  expired: about $14 a day on Sonnet, with nothing for it to do. To have the
-  agent check on things by itself, give it a `HEARTBEAT.md` and keep each run
-  small:
-
-  ```sh
-  ./kb openclaw config set agents.defaults.heartbeat \
-    '{"every":"2h","isolatedSession":true,"lightContext":true,"activeHours":{"start":"08:00","end":"22:00"}}' --strict-json
-  ```
+- **OpenClaw's proactive check** (once its heartbeat) runs a turn every 30
+  minutes in the main conversation, and each one resends all of it after the
+  cache has expired: about $14 a day on Sonnet. It starts disabled. To turn it
+  on, find it with `./kb openclaw automations list --all`, give it a small
+  checklist, a longer interval and active hours, then
+  `./kb openclaw automations enable <id>`.
 
 - **A conversation starts afresh after 4 hours of silence**
-  (`session.reset`). OpenClaw otherwise keeps one conversation forever. What
+  (`session.reset`, which kb sets unless you set it yourself). OpenClaw
+  otherwise keeps one conversation forever. What
   matters is in the brain and the agent's notes; `/new` starts afresh at any
   time, `/compact` summarizes instead.
 
@@ -315,10 +353,10 @@ a key that can do little else. In OpenAI's dashboard:
 3. **API keys → Create** in that project, with **Restricted** permissions
    allowing model capabilities only.
 
-Paste it in the agent's dashboard (`./kb open agent`) under the AI provider
-keys as `OPENAI_API_KEY`. Then run `./kb up`: it allows OpenClaw's OpenAI
-plugin, turns on search by meaning and transcription, and restarts the agent.
-Build the memory index once:
+Give it to the agent with `./kb agent keys set OPENAI_API_KEY`: the agent
+restarts with it, search by meaning and transcription are turned on, and
+OpenClaw's OpenAI plugin is allowed if you restrict plugins. Build the memory
+index once:
 
 ```sh
 ./kb openclaw memory index --force --agent main
@@ -338,32 +376,26 @@ kb never changes a memory or transcription setting you made yourself.
 `openclaw.json` is a governing file: the self-check reports your change until
 you review it.
 
-## Upstream issues kb works around
+## How kb fits OpenClaw
 
-With the pinned AlphaClaw 0.9.37 and OpenClaw 2026.10.2, a fresh onboarding
-(through kb or AlphaClaw's own web wizard) runs into three problems, and a
-fourth breaks Google Workspace. kb handles each; they are listed so a release
-that fixes them can drop the workaround.
+A few of OpenClaw's defaults do not suit an agent in a container, kept in a
+repository and run by kb; each is handled where it arises.
 
-- **Onboarding fails with `AUTH_PROFILE_MIGRATION_REQUIRED`.** AlphaClaw saves
-  the model key into the agent's SQLite credential store if it exists, and
-  into the legacy `auth-profiles.json` if not; on a fresh volume it never
-  exists yet, and OpenClaw refuses to onboard while the legacy file is there.
-  kb first has OpenClaw create the store with its own code
-  (`katabrain-agent-prepare`).
-- **The model's provider plugin is left out of `plugins.allow`**, so the agent
-  cannot call its model ("plugin disabled (not in allowlist)").
-  `katabrain-agent-finish` allows the plugin of the configured model.
-- **The onboarding command line, with the model key and gateway token, is
-  written to the container log.** kb recreates the agent container right after
-  onboarding, which discards that log; the agent's volume is kept.
-- **gog, the Google Workspace CLI, is downloaded at every boot into
-  `/usr/local/bin`,** which only a root agent can write, so a non-root agent
-  is left without Gmail, Calendar and Drive. The image carries gog at the
-  version AlphaClaw asks for (`GOG_VERSION` in `versions.env`), checked
-  against its release digest; the self-check reports it missing.
+- **OpenClaw starts a brand-new workspace as a git repository of its own.**
+  The agent's repository is `/data/.openclaw`, which holds the workspace, its
+  skills and `openclaw.json`; on the first start, before anything is
+  committed, the onboarding removes the workspace's own, empty one.
+- **OpenClaw changes the exec policy only while no gateway runs.** The
+  container applies the cautious policy before it starts the gateway, on every
+  start; kb adds allowlist entries to the running one.
+- **`/readyz` fails while a channel cannot connect,** a refused bot token
+  included. The container's health check is `/healthz`, the gateway's own,
+  and `./kb doctor` reports what is not ready.
+- **With `plugins.allow` set, an unlisted plugin cannot load.** kb does not set
+  it; if you do, `katabrain-agent-finish` adds the model's provider plugin, and
+  OpenAI's when the agent has an OpenAI key.
 
-## Already running AlphaClaw or OpenClaw?
+## Already running OpenClaw?
 
 This guide sets up a new agent. To add the brain to one you already run, see
 [integrations/openclaw](../integrations/openclaw/README.md).

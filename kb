@@ -40,15 +40,15 @@ kb_help() {
 ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
 
   ./kb setup                    check this machine, store your keys (--brain-only: no agent)
-  ./kb up                       build if needed, start, activate persistence, onboard the agent
+  ./kb up                       build if needed, start, activate persistence, set the agent up
   ./kb agent pair               let your Telegram account talk to the agent
   ./kb notify schedule [HH:MM]  a morning summary and alerts in Telegram, from this machine
   ./kb client add <terminal>    claude-code, codex or copilot: its own credential and the memory skill
-  ./kb client add openclaw      an OpenClaw or AlphaClaw in its own container (integrations/openclaw)
+  ./kb client add openclaw      another OpenClaw, in its own container (integrations/openclaw)
   ./kb client list              the terminals with access, as the brain sees them
   ./kb client revoke <name>     cut one terminal off; the others keep working
   ./kb status                   what is running and how the brain is doing
-  ./kb open brain|agent         the brain's dashboard (logged in), or the agent's
+  ./kb open brain|agent         the brain's dashboard, or the agent's (both signed in)
   ./kb backup [--to DIR]        everything in one encrypted file (schedule [HH:MM] for daily)
   ./kb restore [--test] FILE    put a backup back, or prove it restores in a throwaway brain
   ./kb update [--check]         the newest release, with a backup first and a rollback on failure
@@ -60,11 +60,14 @@ ${KB_BOLD}kb${KB_RESET}: your KataBrain, from setup to first capture.
   ./kb uninstall                remove this instance from this machine (keeps GitHub and backups)
   ./kb gbrain <args>            Gbrain's CLI in the brain (e.g. ./kb gbrain sources list)
   ./kb openclaw <args>          OpenClaw's CLI in the agent, with its gateway token
-  ./kb agent token              the gateway's token, for its dashboard (| pbcopy)
+  ./kb agent token              the gateway's token, its dashboard's secret (| pbcopy)
   ./kb agent review             accept changes to the agent's instructions and configuration
   ./kb agent tools [allow NAME] programs you write for the agent, read-only to it
+  ./kb agent keys [set NAME]    the agent's own keys (OPENAI_API_KEY, a search API, ...)
+  ./kb agent google [add EMAIL] Gmail, Calendar and Drive for the agent (gog)
   ./kb agent phone [on|pair|off] OpenClaw's phone app over Tailscale (your tailnet only)
   ./kb agent talk [realtime|local|reset] Talk in the app: realtime voice, or the phone's speech and the agent
+  ./kb agent reset              the agent afresh, after a backup (your brain stays)
   ./kb compose <args>           docker compose with this brain's settings
 
 Instance: $KB_INSTANCE (set KATABRAIN_INSTANCE to run a second brain beside it)

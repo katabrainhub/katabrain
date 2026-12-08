@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
 # katabrain-openclaw: the openclaw CLI against the agent's persistent state on
-# /data, as AlphaClaw runs it. A bare `openclaw` in a `docker compose exec`
-# shell uses /root instead, and whatever it installs there is gone on the
-# next restart.
+# /data, with the credentials the gateway has. The container's command runs
+# the gateway through it (`katabrain-openclaw gateway run`), and kb runs every
+# other openclaw command through it, so both see the same state and keys.
 #
 #   ./kb openclaw plugins list        (or: ./kb compose exec agent katabrain-openclaw ...)
 
@@ -18,33 +18,20 @@ fi
 
 readonly OPENCLAW_DIR="/data/.openclaw"
 
-# Commands that talk to the running gateway need its token, a Compose secret
-# that a `docker compose exec` shell does not have. Only that one is loaded.
-if [[ -z "${OPENCLAW_GATEWAY_TOKEN:-}" && -r /run/secrets/OPENCLAW_GATEWAY_TOKEN ]]; then
-  OPENCLAW_GATEWAY_TOKEN="$(< /run/secrets/OPENCLAW_GATEWAY_TOKEN)"
-  export OPENCLAW_GATEWAY_TOKEN
-fi
+# A `docker compose exec` shell starts from the image's environment, without
+# what the entrypoint loaded: the gateway token, the model key, the agent's own
+# keys (Compose secrets). Loaded here the same way, so a command that talks to
+# the gateway or calls a provider (memory index embeds, infer transcribes)
+# works from kb as it does in the gateway.
+# shellcheck source=../shared/secrets.sh
+source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
+katabrain_load_secrets || exit 64
+katabrain_load_agent_keys
 
-# Commands that call a model provider (memory index embeds, infer transcribes)
-# need the provider keys the gateway has. AlphaClaw keeps them in /data/.env
-# and hands them to the gateway; they are read here the way AlphaClaw reads
-# them (KEY=value per line, the line trimmed, never run as shell). A variable
-# already set wins, and none that changes how a program loads is taken.
-env_file="${ALPHACLAW_ROOT_DIR:-/data}/.env"
-if [[ -r "$env_file" ]]; then
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    line="${line%"${line##*[![:space:]]}"}"
-    [[ -n "$line" && "$line" != \#* && "$line" == *=* ]] || continue
-    key="${line%%=*}"
-    key="${key%"${key##*[![:space:]]}"}"
-    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && -z "${!key+set}" ]] || continue
-    case "$key" in LD_*|NODE_OPTIONS|NODE_PATH|BASH_ENV|ENV|PATH|IFS|PS4|SHELLOPTS) continue ;; esac
-    export "$key=${line#*=}"
-  done < "$env_file"
-fi
-
-exec env ALPHACLAW_ROOT_DIR=/data HOME=/data OPENCLAW_HOME=/data \
+# HOME=/data: what OpenClaw or a tool it runs keeps under ~ stays on the
+# volume. OPENCLAW_NO_RESPAWN: the gateway restarts in place rather than
+# forking a replacement tini would not supervise.
+exec env HOME=/data OPENCLAW_HOME=/data \
   OPENCLAW_CONFIG_PATH="$OPENCLAW_DIR/openclaw.json" OPENCLAW_STATE_DIR="$OPENCLAW_DIR" \
-  XDG_CONFIG_HOME="$OPENCLAW_DIR" NODE_COMPILE_CACHE=/data/cache/openclaw-compile-cache \
+  NODE_COMPILE_CACHE=/data/cache/openclaw-compile-cache \
   OPENCLAW_NO_RESPAWN=1 openclaw "$@"

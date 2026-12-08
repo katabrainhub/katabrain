@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# katabrain-agent-finish: turns an onboarded AlphaClaw into a KataBrain agent.
+# katabrain-agent-finish: turns an onboarded OpenClaw into a KataBrain agent.
 # `kb up` runs it after onboarding, and it is safe to rerun:
 #
 #     docker compose exec -T agent katabrain-agent-finish
@@ -11,17 +11,17 @@
 #      workspace where absent (an edited copy is kept, and reported);
 #   3. the contract injected into every session (bootstrap-extra-files) and
 #      referenced from AGENTS.md, and a leaner standing prompt (once);
-#   4. the cautious exec policy, with the Gbrain thin client allowlisted;
-#   5. the hourly sync's root directory (R-14);
-#   6. generated files (charts, reports) kept out of the synced workspace;
-#   7. one commit of the result.
+#   4. the Gbrain thin client on the exec allowlist (the cautious policy itself
+#      is applied by the entrypoint, before the gateway starts);
+#   5. generated files (charts, reports) kept out of the synced workspace;
+#   6. one commit of the result, pushed.
 #
 #     docker compose exec -T agent katabrain-agent-finish --settle
 #     docker compose exec -T agent katabrain-agent-finish --checkpoint
 #     docker compose exec -T agent katabrain-agent-finish --review
 #     docker compose exec -T agent katabrain-agent-finish --accept <commit>
 #
-# after a restart commits what AlphaClaw rewrote while booting, then records
+# after a restart commits what OpenClaw rewrote while booting, then records
 # the governing-file baseline: the first time, or when nothing unreviewed
 # touched a governing file since the last one (kb runs it after its own
 # changes only; anything else stays for the owner to review). --checkpoint
@@ -64,20 +64,19 @@ fail() { printf '[agent-finish] ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 source "${KATABRAIN_LIB_DIR:-/usr/local/lib/katabrain}/secrets.sh"
 katabrain_load_secrets || exit 64
 
-# Every openclaw call must resolve the persistent profile under /data; a root
-# shell otherwise reads /root and reports a confidently wrong state.
-openclaw_live() {
-  env ALPHACLAW_ROOT_DIR=/data HOME=/data OPENCLAW_HOME=/data \
-    OPENCLAW_CONFIG_PATH="$OPENCLAW_DIR/openclaw.json" OPENCLAW_STATE_DIR="$OPENCLAW_DIR" \
-    XDG_CONFIG_HOME="$OPENCLAW_DIR" NODE_COMPILE_CACHE=/data/cache/openclaw-compile-cache \
-    OPENCLAW_NO_RESPAWN=1 openclaw "$@"
-}
+katabrain_load_agent_keys
+
+# Every openclaw call goes through katabrain-openclaw: the persistent state
+# under /data, and the gateway's credentials.
+openclaw_live() { katabrain-openclaw "$@"; }
 
 [[ -f "$OPENCLAW_DIR/openclaw.json" && -d "$WORKSPACE" ]] ||
-  fail "AlphaClaw is not onboarded yet (no $OPENCLAW_DIR/openclaw.json)" 64
+  fail "the agent is not onboarded yet (no $OPENCLAW_DIR/openclaw.json)" 64
+[[ -d "$OPENCLAW_DIR/.git" ]] || katabrain-agent-sync --init >/dev/null ||
+  fail "the agent's repository could not be created"
 
-# AlphaClaw runs `openclaw doctor --fix` while it boots, and OpenClaw refuses
-# config reads and writes ("undergoing offline maintenance") until it ends.
+# OpenClaw refuses config reads and writes while it runs offline maintenance
+# ("undergoing offline maintenance"), at most for a while after a start.
 wait_for_openclaw_state() {
   local deadline=$(( SECONDS + 180 )) out
   while :; do
@@ -111,9 +110,10 @@ commit_changes() {
     governed_changed_since "$baseline" &&
       unreviewed="$(git -C "$OPENCLAW_DIR" log --oneline "$baseline..HEAD" -- "${GOVERNING[@]}" 2>/dev/null | wc -l | tr -d ' ')"
   fi
-  if [[ -n "$(git -C "$OPENCLAW_DIR" status --porcelain)" ]]; then
-    env ALPHACLAW_ROOT_DIR=/data HOME=/data alphaclaw git-sync --message "$1" >/dev/null ||
-      fail "git-sync failed; the changes are in place but not yet pushed"
+  if [[ -n "$(git -C "$OPENCLAW_DIR" status --porcelain)" ]] ||
+      [[ -z "$(git -C "$OPENCLAW_DIR" rev-parse --verify --quiet HEAD)" ]]; then
+    katabrain-agent-sync --message "$1" >/dev/null ||
+      fail "the sync failed; the changes are in place but not yet pushed"
   fi
   if [[ ! -f "$BASELINE_FILE" || "$unreviewed" == 0 ]]; then
     git -C "$OPENCLAW_DIR" rev-parse --short HEAD > "$BASELINE_FILE"
@@ -129,10 +129,11 @@ wait_for_openclaw_state
 # leaves the baseline where it is, so the self-check still holds it for review
 # instead of kb's next commit carrying it past.
 checkpoint_agent_changes() {
+  # Before the first commit, everything is kb's own setup: nothing to set apart.
+  git -C "$OPENCLAW_DIR" rev-parse --verify --quiet HEAD >/dev/null || return 0
   [[ -n "$(git -C "$OPENCLAW_DIR" status --porcelain)" ]] || return 0
-  env ALPHACLAW_ROOT_DIR=/data HOME=/data alphaclaw git-sync \
-    --message "Agent changes pending before a KataBrain step" >/dev/null ||
-    fail "git-sync failed while setting the agent's own changes apart"
+  katabrain-agent-sync --message "Agent changes pending before a KataBrain step" >/dev/null ||
+    fail "the sync failed while setting the agent's own changes apart"
   log "the agent's own pending changes are committed apart, for your review"
 }
 
@@ -306,8 +307,7 @@ elif [[ "$(sed -n "\#^$BLOCK_BEGIN\$#,\#^$BLOCK_END\$#p" "$WORKSPACE/AGENTS.md")
 fi
 
 # The model's provider plugin must be allowed, or the agent cannot call its
-# model. AlphaClaw 0.9.37's fresh onboarding configures the Anthropic plugin
-# but leaves it out of plugins.allow ("plugin disabled (not in allowlist)").
+# model: with plugins.allow set (by the owner), it is a hard gate.
 provider_allow="$(node -e '
   const c = require(process.argv[1]);
   const provider = String(c.agents?.defaults?.model?.primary || "").split("/")[0];
@@ -322,7 +322,7 @@ fi
 
 # The agent's own memory search (its notes and conversations, not the user's
 # memory, which is the brain) and its voice notes follow the keys it holds.
-# With an OpenAI key among AlphaClaw's provider keys, OpenClaw embeds those
+# With an OpenAI key among the agent's keys (./kb agent keys), OpenClaw embeds those
 # notes with OpenAI (its default) and voice notes are transcribed with
 # gpt-4o-mini-transcribe, a model a key restricted to embedding and
 # transcription can be allowed (docs/telegram-agent.md). Without one, memory
@@ -331,7 +331,7 @@ fi
 # keyword-only, which kb chose for want of a key, ends when a key arrives.
 readonly KEYWORD_MEMORY_MARK="$OPENCLAW_DIR/.katabrain-keyword-memory"
 openai_key=0
-grep -Eq '^OPENAI_API_KEY=.+' "${ALPHACLAW_ROOT_DIR:-/data}/.env" 2>/dev/null && openai_key=1
+[[ -n "${OPENAI_API_KEY:-}" ]] && openai_key=1
 read -r memory_set audio_set < <(node -e '
   const c = require(process.argv[1]);
   const memory = c.memory?.search?.provider || c.agents?.defaults?.memorySearch?.provider ? 1 : 0;
@@ -375,27 +375,18 @@ if (( ! audio_set && openai_key )); then
   log "voice notes are transcribed with OpenAI's gpt-4o-mini-transcribe"
 fi
 
-# Defaults for what OpenClaw leaves unset, each applied only while unset:
-# - The heartbeat: a turn every 30 minutes in the main conversation, which
-#   resends all of it. With the prompt cache expired between turns, that cost
-#   about $14 a day on Sonnet, with nothing to do (no HEARTBEAT.md). Off;
-#   docs/telegram-agent.md shows a cheap way back on.
+# Defaults for what OpenClaw leaves unset, each applied only while unset
+# (OpenClaw's proactive check, the old heartbeat, starts disabled on its own):
 # - The conversation: OpenClaw never starts a new one on its own, and every
 #   message resends it whole. After 4 hours of silence the next message
 #   starts afresh; the brain and the agent's notes carry what matters.
 # - Safe bins: stream filters that run without an approval, stdin only.
 #   OpenClaw's six, plus grep and sort, which it ships profiles for.
-read -r heartbeat_set reset_set bins_set < <(node -e '
+read -r reset_set bins_set < <(node -e '
   const c = require(process.argv[1]);
   const s = c.session || {};
-  console.log(c.agents?.defaults?.heartbeat ? 1 : 0,
-    s.reset || s.resetByType || s.resetByChannel || s.idleMinutes ? 1 : 0,
+  console.log(s.reset || s.resetByType || s.resetByChannel || s.idleMinutes ? 1 : 0,
     Array.isArray(c.tools?.exec?.safeBins) ? 1 : 0);' "$OPENCLAW_DIR/openclaw.json")
-if (( ! heartbeat_set )); then
-  openclaw_live config set agents.defaults.heartbeat '{"every":"0m"}' --strict-json >/dev/null
-  changed+=(openclaw.json)
-  log "the heartbeat is off (it resent the whole conversation every 30 minutes)"
-fi
 if (( ! reset_set )); then
   openclaw_live config set session.reset '{"mode":"idle","idleMinutes":240}' --strict-json >/dev/null
   changed+=(openclaw.json)
@@ -450,31 +441,14 @@ if grep -q '"telegram"' "$OPENCLAW_DIR/openclaw.json" &&
   log "Telegram may no longer change the agent's configuration"
 fi
 
-# --- 4. Exec policy -------------------------------------------------------------------
+# --- 4. Exec allowlist ----------------------------------------------------------------
 
-log "applying the cautious exec policy"
-openclaw_live exec-policy preset cautious >/dev/null
 if ! openclaw_live approvals get --json 2>/dev/null | grep -qF "\"$GBRAIN\""; then
   openclaw_live approvals allowlist add --agent main "$GBRAIN" >/dev/null
   log "allowlisted $GBRAIN for the main agent"
 fi
 
-# --- 5. Hourly sync root (R-14) ----------------------------------------------------------
-#
-# AlphaClaw rewrites its hourly sync cron entry on every boot without
-# ALPHACLAW_ROOT_DIR; only /data/.env carries it to the job.
-
-if ! grep -q '^ALPHACLAW_ROOT_DIR=' /data/.env 2>/dev/null; then
-  # AlphaClaw writes .env without a final newline; an unguarded append would
-  # glue this line onto the previous value.
-  if [[ -s /data/.env && "$(tail -c 1 /data/.env)" != "" ]]; then
-    printf '\n' >> /data/.env
-  fi
-  printf 'ALPHACLAW_ROOT_DIR=/data\n' >> /data/.env
-  log "recorded ALPHACLAW_ROOT_DIR for the hourly sync"
-fi
-
-# --- 6. Generated files stay on this machine ---------------------------------------------
+# --- 5. Generated files stay on this machine ---------------------------------------------
 #
 # The hourly sync pushes the workspace to GitHub. Charts, reports and other
 # generated files (images, PDFs, web pages, data exports) can hold health or
@@ -491,7 +465,7 @@ readonly IGNORE_PATTERNS=(
 )
 gitignore="$OPENCLAW_DIR/.gitignore"
 if ! grep -qxF "$IGNORE_MARK" "$gitignore" 2>/dev/null; then
-  # AlphaClaw's .gitignore may lack a final newline, like its .env.
+  # A .gitignore edited by hand may lack a final newline.
   if [[ -s "$gitignore" && "$(tail -c 1 "$gitignore")" != "" ]]; then
     printf '\n' >> "$gitignore"
   fi
@@ -510,10 +484,10 @@ if (( untracked )); then
   log "$untracked generated file(s) no longer synced; they stay here, and in earlier commits"
 fi
 
-# --- 7. Commit ----------------------------------------------------------------------------
+# --- 6. Commit ----------------------------------------------------------------------------
 
-if (( ${#changed[@]} )); then
-  commit_changes "KataBrain: memory contract, skills and exec policy"
+if (( ${#changed[@]} )) || [[ -z "$(git -C "$OPENCLAW_DIR" rev-parse --verify --quiet HEAD)" ]]; then
+  commit_changes "KataBrain: memory contract, skills and exec allowlist"
   log "committed: ${changed[*]}"
 fi
 

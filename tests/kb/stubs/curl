@@ -6,11 +6,9 @@
 #
 #   GitHub      a repository named */no-push is visible but not writable; */empty
 #               has no branch; one whose name contains "workspace" has no
-#               commits (an empty repository, as AlphaClaw wants).
+#               commits (an empty repository, as kb setup wants).
 #   Telegram    getMe answers @kb_test_bot.
-#   localhost   AlphaClaw's API: login sets a session cookie, onboarding is
-#               recorded in $STUB_DIR/onboard.json. Anything else on localhost
-#               is unreachable (exit 7), unless STUB_BRAIN_UP is set.
+#   localhost   unreachable (exit 7), unless STUB_BRAIN_UP is set.
 #   sendMessage the chat and text land in $STUB_DIR/telegram-sent.
 #   expiry      with STUB_TOKEN_EXPIRY=YYYY-MM-DD, GitHub's response headers
 #               (-D -) name it as the token's expiration.
@@ -80,27 +78,6 @@ if [[ "$url" == https://brain.example.test/* ]]; then
 fi
 
 if [[ "$url" == http://localhost:* ]]; then
-  path="/${url#http://localhost:*/}"
-  case "$path" in
-    /api/auth/login)
-      [[ "$data" == *'"password":"'* ]] || exit 22
-      (( dump )) && printf 'HTTP/1.1 200 OK\r\nSet-Cookie: setup_token=stub-session; Path=/; HttpOnly\r\n\r\n'
-      exit 0
-      ;;
-    /api/onboard/status|/api/onboard)
-      if [[ "$headers" != *"Cookie: setup_token=stub-session"* ]]; then
-        printf '{"ok":false}' > "$out"; printf '401'; exit 0
-      fi
-      if [[ "$path" == /api/onboard/status ]]; then
-        if [[ -f "$STUB_DIR/onboard.json" ]]; then printf '{"onboarded":true}' > "$out"; else printf '{"onboarded":false}' > "$out"; fi
-      else
-        printf '%s' "$data" > "$STUB_DIR/onboard.json"
-        printf '{"ok":true}' > "$out"
-      fi
-      printf '200'
-      exit 0
-      ;;
-  esac
   [[ -n "${STUB_BRAIN_UP:-}" ]] && exit 0
   exit 7
 fi

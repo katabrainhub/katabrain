@@ -3,7 +3,6 @@
 # katabrain-agent-versions: what this container actually runs, for kb
 # doctor's drift check against versions.env. One line each:
 #
-#   alphaclaw <version>
 #   openclaw <version>
 #   plugin <npm package> <version>    every official (@openclaw/*) plugin
 #                                     OpenClaw reports, bundled or installed
@@ -23,7 +22,6 @@ fi
 
 node -e '
   const v = (p) => require(p).version;
-  console.log("alphaclaw " + v("/app/node_modules/@chrysb/alphaclaw/package.json"));
   console.log("openclaw " + v("/app/node_modules/openclaw/package.json"));'
 
 katabrain-openclaw plugins list --json 2>/dev/null | node -e '

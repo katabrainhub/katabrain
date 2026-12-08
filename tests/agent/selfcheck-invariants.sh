@@ -224,7 +224,7 @@ expect_count "audio model repointed at another provider" "$drifted" 1
 
 no_plugins="$(good_config | build_fixture no-plugins)"
 expect_count "external plugin code missing from the state dir" "$no_plugins" 3
-expect_mentions "the state-dir prefix is in the remedy" "$no_plugins" "OPENCLAW_STATE_DIR=/data/.openclaw"
+expect_mentions "the remedy goes through kb's openclaw wrapper" "$no_plugins" "./kb openclaw plugins install"
 
 printf '\nunreadable and absent config\n'
 mkdir -p "$WORK/malformed/logs"; printf '{ oops' > "$WORK/malformed/openclaw.json"

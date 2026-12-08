@@ -23,7 +23,8 @@ render() {
     export KATABRAIN_AGENT_TOOLS_DIR="/tmp/kb config/agent-tools"
     local v
     for v in POSTGRES_PASSWORD DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY ADMIN_TOKEN GITHUB_PAT \
-        SETUP_PASSWORD GATEWAY_TOKEN WEBHOOK_TOKEN AGENT_CLIENT_SECRET TUNNEL_TOKEN; do
+        GATEWAY_TOKEN AGENT_CLIENT_SECRET GOG_KEYRING_PASSWORD TELEGRAM_BOT_TOKEN AGENT_GITHUB_PAT \
+        AGENT_KEYS TUNNEL_TOKEN; do
       export "KATABRAIN_SECRET_$v=placeholder-$v" "KATABRAIN_REV_$v=rev-$v"
     done
     docker compose -f "$root/compose.yaml" config --format json "$@"
@@ -80,8 +81,14 @@ config="$(COMPOSE_PROFILES=agent KATABRAIN_AGENT_PORT=3998 render)"
 [[ "$(q '.services.agent.ports | map(.host_ip) | unique | join(",")')" == 127.0.0.1 ]] ||
   die "the agent must publish on 127.0.0.1 only"
 [[ "$(q '.services.agent.secrets | map(.target) | sort | join(",")')" == \
-   GBRAIN_REMOTE_CLIENT_SECRET,OPENCLAW_GATEWAY_TOKEN,SETUP_PASSWORD,WEBHOOK_TOKEN ]] ||
+   ANTHROPIC_API_KEY,GBRAIN_REMOTE_CLIENT_SECRET,GOG_KEYRING_PASSWORD,OPENCLAW_GATEWAY_TOKEN,agent-keys,telegram-bot-token,workspace-github-token ]] ||
   die "the agent's secrets changed: $(q '.services.agent.secrets | map(.target) | join(",")')"
+# Each secret is the agent user's alone.
+[[ "$(q '.services.agent.secrets | map("\(.uid):\(.mode)") | unique | join(",")')" =~ ^1001:(256|0?400)$ ]] ||
+  die "every agent secret must be owned by the agent user (1001), mode 0400: $(q '.services.agent.secrets | map("\(.uid):\(.mode)") | unique | join(",")')"
+# The gateway, and nothing else, on the agent's port.
+[[ "$(q '.services.agent.ports | map("\(.published):\(.target)") | join(",")')" == 3998:18789 ]] ||
+  die "the agent must publish the gateway alone, on its port: $(q '.services.agent.ports | map("\(.published):\(.target)") | join(",")')"
 [[ "$(q '.services.agent.environment.KATABRAIN_BRAIN_RELAY')" == gbrain:3999 &&
    "$(q '.services.agent.environment.GBRAIN_REMOTE_ISSUER_URL')" == http://localhost:3999/ ]] ||
   die "the agent must reach the brain as http://localhost:<brain port> through its relay"
@@ -95,7 +102,7 @@ fi
 [[ "$(q '.services.agent.security_opt | join(",")')" == *no-new-privileges:true* &&
    "$(q '.services.agent.cap_drop | sort | join(",")')" == AUDIT_WRITE,MKNOD,NET_RAW,SETFCAP,SYS_CHROOT ]] ||
   die "the agent must not gain privileges, and must drop the capabilities it never uses"
-ok "the agent: loopback only, off the database network, its four secrets as files, the brain through its relay"
+ok "the agent: the gateway on loopback only, off the database network, its secrets as files, the brain through its relay"
 
 [[ -z "$(q '.services.tunnel // empty')" ]] || die "the tunnel must run only when its profile is on"
 # Remote access on: the tunnel's profile, kb's https URL and no relay.

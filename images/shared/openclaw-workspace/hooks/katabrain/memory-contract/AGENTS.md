@@ -1,8 +1,8 @@
 ### KataBrain memory contract (authoritative; not optional)
 
 This file is installed by KataBrain (`kb agent finish`) and injected into every
-session. Unlike `hooks/bootstrap/AGENTS.md`, AlphaClaw does not regenerate it
-on startup, so it is the durable statement of the rule.
+session. Nothing regenerates it on startup, so it is the durable statement of
+the rule.
 
 Gbrain is the user's memory, in **both** directions. Your persona, this
 conversation, `workspace/memory/`, `MEMORY.md` and OpenClaw's memory search are
