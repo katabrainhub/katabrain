@@ -103,7 +103,10 @@ ok "backup key prints the passphrase; it is never rotated"
 # --- damaged files and wrong passphrases -------------------------------------------------
 
 cp "$file" "$work/tampered.kbbackup"
-printf 'X' | dd of="$work/tampered.kbbackup" bs=1 seek=200 conv=notrunc 2>/dev/null
+# A byte that differs from the one there (encrypted, it may already be an X).
+byte="$(dd if="$work/tampered.kbbackup" bs=1 skip=200 count=1 2>/dev/null)"
+if [[ "$byte" == X ]]; then printf 'Y'; else printf 'X'; fi | dd of="$work/tampered.kbbackup" bs=1 seek=200 conv=notrunc 2>/dev/null
+cmp -s "$file" "$work/tampered.kbbackup" && die "the tampering changed nothing"
 out="$(kb restore --test "$work/tampered.kbbackup" 2>&1)" && die "a tampered backup was accepted"
 grep -q 'cannot open\|damaged' <<<"$out" || die "tampering was not reported: $out"
 mv "$STUB_DIR/keychain/com.katabrain.kbbackup__backup-passphrase" "$work/passphrase.saved"
