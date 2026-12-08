@@ -217,7 +217,9 @@ kb_agent_pair() {
   say "  Waiting for it (three minutes)..."
   local deadline=$(( SECONDS + 180 )) requests=""
   while (( SECONDS < deadline )); do
-    requests="$(kb_compose exec -T agent katabrain-agent-pair list 2>/dev/null || true)"
+    # </dev/null: exec forwards stdin, and would take the answers meant for
+    # the questions below.
+    requests="$(kb_compose exec -T agent katabrain-agent-pair list </dev/null 2>/dev/null || true)"
     [[ -n "$requests" ]] && break
     sleep 3
   done
