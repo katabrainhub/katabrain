@@ -247,10 +247,12 @@ case "${1:-}" in
         ;;
       *"katabrain-agent-pair list"*) [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
       *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
-      # OpenClaw's config: $STUB_DIR/config.<key> when present, else unset.
+      # OpenClaw's config: $STUB_DIR/config.<key> when present, else unset,
+      # which OpenClaw 2026.12 answers with an error object.
       *"katabrain-openclaw config get "*)
         k="$(sed -E 's/.*config get ([^ ]+).*/\1/' <<<"$*")"
-        [[ -f "$STUB_DIR/config.$k" ]] || exit 1
+        [[ -f "$STUB_DIR/config.$k" ]] || {
+          printf '{\n  "ok": false,\n  "error": {"type": "cli_error", "message": "Config path is valid but unset: %s."}\n}\n' "$k"; exit 1; }
         cat "$STUB_DIR/config.$k"; exit 0 ;;
       # Sessions: $STUB_DIR/sessions lists them; describe and reset answer for any key.
       *"katabrain-openclaw sessions --json"*)
