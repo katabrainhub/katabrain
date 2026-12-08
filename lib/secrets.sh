@@ -461,6 +461,19 @@ kb_export_compose_secrets() {
   done
 }
 
+# kb up makes the generated secrets a release adds, since an update never runs
+# kb setup. Only those whose value nothing holds yet: the database password
+# and the brain's admin token are bound to data, and are never made here.
+readonly KB_SECRETS_MADE_ON_UP=(gateway-token gog-keyring-password)
+kb_make_missing_secrets() {
+  local name
+  for name in "${KB_SECRETS_MADE_ON_UP[@]}"; do
+    kb_secret_in_use "$name" && ! secret_has "$name" || continue
+    secret_set "$name" "$(secret_generate "$name")"
+    ok "generated $name, which this release adds"
+  done
+}
+
 # --- kb secrets -----------------------------------------------------------------------
 
 kb_cmd_secrets() {
