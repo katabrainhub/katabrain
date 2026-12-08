@@ -87,7 +87,9 @@ ok "a routine release is applied unattended, after a backup, and started by its 
 
 # --- an attention release that does not start ------------------------------------------------
 
-awk '{ print } /^kb_cmd_up\(\) \{$/ { print "  die \"this release cannot start\"" }' "$work/maint/lib/brain.sh" \
+# It writes a setting the previous release does not know, as a release that
+# adds one does, before it fails: the rollback must still read the settings.
+awk '{ print } /^kb_cmd_up\(\) \{$/ { print "  printf %s\\n KATABRAIN_NEW_SETTING=x >> \"$KB_SETTINGS\""; print "  die \"this release cannot start\"" }' "$work/maint/lib/brain.sh" \
   > "$work/brain.sh" && mv "$work/brain.sh" "$work/maint/lib/brain.sh"
 publish v0.3.0 attention "Read this first: a new setting."
 out="$(kb update --routine-only 2>&1)" || die "the nightly run failed on an attention release: $out"
@@ -114,6 +116,7 @@ grep -q 'exec -T -u bun gbrain gbrain-restamp$' "$STUB_DIR/argv.log" && [[ ! -f 
 grep -q '^[0-9]* v0.3.0$' "$work/config/update.failed" || die "the failure was not recorded"
 out="$(kb notify summary --print 2>&1)" || true
 grep -q 'The update to v0.3.0 failed and was rolled back' <<<"$out" || die "the summary does not raise the failure: $out"
+if grep -q KATABRAIN_NEW_SETTING "$work/config/settings.env"; then die "the failed release's setting survived the rollback"; fi
 ok "a release that does not start is rolled back to the previous one with the pre-update backup, re-stamped, and raised"
 
 # --- pins and history --------------------------------------------------------------------------

@@ -57,7 +57,8 @@ kb_phone_trust_proxy() {
   [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read the agent's Docker network gateway"
   current="$(kb_agent_oc_json config get gateway.trustedProxies --json)"
   [[ -n "$current" ]] || current='[]'
-  list="$(printf '%s' "$current" | kb_jq -c --arg ip "$ip" '(. // []) | if index([$ip]) then empty else . + [$ip] end')" ||
+  # Unset, OpenClaw answers with an error object, not a list.
+  list="$(printf '%s' "$current" | kb_jq -c --arg ip "$ip" '(if type == "array" then . else [] end) | if index([$ip]) then empty else . + [$ip] end')" ||
     die "could not read gateway.trustedProxies"
   [[ -n "$list" ]] || return 1
   kb_agent_oc config set gateway.trustedProxies "$list" --strict-json >/dev/null ||
@@ -70,7 +71,7 @@ kb_phone_untrust_proxy() {
   ip="$(kb_phone_proxy_ip)"
   current="$(kb_agent_oc_json config get gateway.trustedProxies --json)"
   [[ -n "$current" ]] || return 0
-  list="$(printf '%s' "$current" | kb_jq -c --arg ip "$ip" '(. // []) | map(select(. != $ip))')" || return 0
+  list="$(printf '%s' "$current" | kb_jq -c --arg ip "$ip" '(if type == "array" then . else [] end) | map(select(. != $ip))')" || return 0
   if [[ "$list" == "[]" ]]; then
     kb_agent_oc config unset gateway.trustedProxies >/dev/null 2>&1 || true
   else

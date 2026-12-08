@@ -135,17 +135,23 @@ kb_update_continue() {
   local target
   target="$(kb_update_state "$state" TO)"
   step "Starting KataBrain $target"
+  # The settings as the previous release wrote them: this release may add keys
+  # that release refuses to read, and a rollback runs its code.
+  cp -p "$KB_SETTINGS" "$KB_CONFIG_DIR/settings.before-update" 2>/dev/null || true
   # v0.3.0 replaced AlphaClaw: kb up starts a fresh agent in place of an
   # AlphaClaw one, now that the backup above holds it (and a rollback restores it).
   if KB_REPLACE_LEGACY_AGENT=1 kb_self up && kb_update_verify; then
     kb_self client refresh || warn "could not refresh the terminals' skills: ./kb client refresh"
-    rm -f "$state" "$KB_CONFIG_DIR/update.available" "$KB_CONFIG_DIR/update.failed"
+    rm -f "$state" "$KB_CONFIG_DIR/update.available" "$KB_CONFIG_DIR/update.failed" "$KB_CONFIG_DIR/settings.before-update"
     printf '%s %s\n' "$(date +%s)" "$target" > "$KB_CONFIG_DIR/update.last"
     ok "updated to $target"
     next "./kb status"
     return 0
   fi
   warn "the update to $target failed; putting the previous release back"
+  if [[ -f "$KB_CONFIG_DIR/settings.before-update" ]]; then
+    mv "$KB_CONFIG_DIR/settings.before-update" "$KB_SETTINGS"
+  fi
   local from_ref from_branch
   from_ref="$(kb_update_state "$state" FROM_REF)" from_branch="$(kb_update_state "$state" FROM_BRANCH)"
   if [[ -n "$from_branch" ]]; then kb_git switch --quiet "$from_branch" || from_branch=""; fi
