@@ -116,6 +116,17 @@ out="$(kb up 2>&1)" || die "a second kb up failed: $out"
 if grep -q 'register-client' "$STUB_DIR/argv.log"; then die "a second kb up registered the agent again"; fi
 ok "a second kb up does not register the agent again"
 
+# A set-up agent's repository holds its history: a new token for it is
+# checked for access, not for an empty repository.
+sed -i.bak 's#^KATABRAIN_AGENT_REPO=.*#KATABRAIN_AGENT_REPO=you/agent-repo#' "$settings" && rm -f "$settings.bak"
+readonly AGENT_PAT2="github_pat_TESTONLY2222222222222222222222"
+out="$(printf '%s\n' "$AGENT_PAT2" | kb secrets rotate agent-github-pat 2>&1)" || die "rotating the workspace token failed: $out"
+[[ "$(keychain agent-github-pat)" == "$AGENT_PAT2" ]] || die "the new workspace token is not in the store: $out"
+if grep -q 'needs an empty repository' <<<"$out"; then die "a rotation asked for an empty repository: $out"; fi
+assert_no_secret_in_argv "$AGENT_PAT2"
+sed -i.bak 's#^KATABRAIN_AGENT_REPO=.*#KATABRAIN_AGENT_REPO=you/agent-workspace#' "$settings" && rm -f "$settings.bak"
+ok "a new workspace token for a set-up agent is checked for access, not for an empty repository"
+
 # An update never runs setup: kb up makes a generated secret a release added.
 rm "$STUB_DIR/keychain/com.katabrain.kbagent__gog-keyring-password"
 out="$(kb up 2>&1)" || die "kb up without a secret this release adds failed: $out"

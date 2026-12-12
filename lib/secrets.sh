@@ -401,9 +401,11 @@ check_telegram_token() {
   [[ -n "$KB_TELEGRAM_BOT" ]] || { KB_CHECK_PROBLEM="Telegram answered without a bot username"; return 2; }
 }
 
-# check_agent_repo <token> <owner/repo>: the agent's workspace starts in an
-# existing, EMPTY repository (so it cannot be the wrong one by mistake): it
-# must be visible, writable and have no commits yet.
+# check_agent_repo <token> <owner/repo>: the token must see the agent's
+# workspace repository and push to it. A new agent starts in an EMPTY one (so
+# it cannot be the wrong one by mistake); once the agent is set up (its brain
+# client registered), the repository holds its history, and a new token for
+# it (./kb secrets rotate agent-github-pat) is checked for access only.
 check_agent_repo() {
   local token="$1" repo="$2"
   http_get "https://api.github.com/repos/$repo" < <(github_headers "$token")
@@ -417,6 +419,7 @@ check_agent_repo() {
     KB_CHECK_PROBLEM="your GitHub account cannot push to $repo"
     return 1
   fi
+  [[ -z "${KATABRAIN_AGENT_CLIENT_ID:-}" ]] || return 0
   http_get "https://api.github.com/repos/$repo/commits?per_page=1" < <(github_headers "$token")
   case "$KB_LAST_STATUS" in
     409) return 0 ;;

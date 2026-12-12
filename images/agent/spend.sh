@@ -21,6 +21,7 @@ fi
 
 node -e '
   const fs = require("fs");
+  const zlib = require("zlib");
   let DatabaseSync;
   try { ({ DatabaseSync } = require("node:sqlite")); } catch { process.exit(0); }
   const root = "/data/.openclaw/agents";
@@ -35,12 +36,16 @@ node -e '
     let db;
     try {
       db = new DatabaseSync(path, { readOnly: true });
-      const rows = db.prepare("select created_at, event_json from transcript_events where created_at >= ? and event_json like ?")
+      // OpenClaw 2026.12 stores some events zstd-compressed, without
+      // event_json; those are read too.
+      const rows = db.prepare("select created_at, event_json, event_zstd from transcript_events where created_at >= ? and (event_json like ? or event_zstd is not null)")
         .iterate(yesterday.getTime(), "%\"cost\"%");
       read = true;
       for (const r of rows) {
         let m;
-        try { m = JSON.parse(r.event_json).message; } catch { continue; }
+        let raw = r.event_json;
+        if (raw == null && r.event_zstd && zlib.zstdDecompressSync) raw = zlib.zstdDecompressSync(Buffer.from(r.event_zstd)).toString("utf8");
+        try { m = JSON.parse(raw).message; } catch { continue; }
         const usd = m && m.role === "assistant" && m.usage && m.usage.cost && Number(m.usage.cost.total);
         if (!usd) continue;
         sum[Number(r.created_at) >= today.getTime() ? "today" : "yesterday"] += usd;

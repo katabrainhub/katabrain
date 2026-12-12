@@ -245,7 +245,8 @@ case "${1:-}" in
       *"agent-selfcheck"*)
         if [[ -f "$STUB_DIR/agent-selfcheck" ]]; then cat "$STUB_DIR/agent-selfcheck"; else echo "[agent-selfcheck] OK: stub"; fi
         ;;
-      *"katabrain-agent-pair list"*) [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
+      # Like docker exec, it takes whatever is on its stdin.
+      *"katabrain-agent-pair list"*) cat >/dev/null; [[ -f "$STUB_DIR/pairing" ]] && cat "$STUB_DIR/pairing" ;;
       *"katabrain-agent-pair approve"*) echo "${*: -2}" >> "$STUB_DIR/approved" ;;
       # OpenClaw's config: $STUB_DIR/config.<key> when present, else unset,
       # which OpenClaw 2026.12 answers with an error object.
