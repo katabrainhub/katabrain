@@ -118,7 +118,15 @@ remote_git() { GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git -C "$REPO" "$@";
 
 # --- Pull ---------------------------------------------------------------------------
 
-if remote_git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+# ls-remote --exit-code: 0 the branch is there, 2 the repository has no such
+# branch (an empty one); anything else is a repository the token cannot
+# reach, which must fail loudly rather than pass for an empty one.
+remote_rc=0
+remote_err="$(remote_git ls-remote --exit-code --heads origin "$BRANCH" 2>&1 >/dev/null)" || remote_rc=$?
+if (( remote_rc != 0 && remote_rc != 2 )); then
+  fail "cannot reach $KATABRAIN_AGENT_REPO: $(tail -n 1 <<<"$remote_err"). A revoked or expired workspace token? ./kb secrets rotate agent-github-pat, then ./kb up"
+fi
+if (( remote_rc == 0 )); then
   if git -C "$REPO" rev-parse --verify --quiet HEAD >/dev/null; then
     remote_git pull --quiet --rebase --autostash origin "$BRANCH" || fail "could not pull origin/$BRANCH"
   else

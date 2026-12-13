@@ -86,6 +86,14 @@ if git --git-dir="$work/old.git" ls-tree -r --name-only main | grep -q OLD.md; t
 fi
 ok "a fresh agent builds on an earlier agent's history and replaces its tree"
 
+# --- A repository the token cannot reach ----------------------------------------------
+rc=0
+out="$(sync "$work/missing.git" 2>&1)" || rc=$?
+(( rc == 1 )) || die "an unreachable repository did not fail the sync (exit $rc): $out"
+grep -q 'cannot reach owner/agent-workspace' <<<"$out" || die "the failure does not say the repository cannot be reached: $out"
+if grep -q 'has no main yet' <<<"$out"; then die "an unreachable repository passed for an empty one: $out"; fi
+ok "a repository the token cannot reach fails the sync, and says so"
+
 # --- No token -----------------------------------------------------------------------
 rc=0
 KATABRAIN_AGENT_REPO_DIR="$work/state" KATABRAIN_WORKSPACE_TOKEN_FILE="$work/no-token" \
